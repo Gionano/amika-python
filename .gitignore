@@ -1,0 +1,16 @@
+.venv/
+.local/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+dist-installer/
+assets/models/
+*.moc3
+*.model3.json
+.env
+.env.*
+!.env.example
