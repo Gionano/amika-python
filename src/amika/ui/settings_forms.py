@@ -1,0 +1,599 @@
+"""Independent native settings drafts with no storage or provider side effects."""
+
+from copy import deepcopy
+import json
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
+                              QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
+                              QVBoxLayout, QWidget)
+
+from amika.providers.registry import CAPABILITIES, SLOT_CAPABILITIES
+from amika.providers.adapters import deep_merge
+from amika.settings.schema import (ADAPTER_NAMES, FOLLOW_LLM_SLOTS, SETTINGS_LIMIT,
+                                   SLOT_NAMES, SettingsError, endpoint, identifier,
+                                   validate_profile, validate_slot)
+
+
+STEP_PREFERENCES = {
+    'voice': ('voiceEnabled', 'automaticConversationEnabled'),
+    'hearing': ('pttEnabled', 'handsFreeEnabled'),
+    'vision': ('visionEnabled', 'visionCommentaryEnabled'),
+    'pap': ('papEnabled',), 'memory': ('memoryEnabled',),
+    'privacy': ('screenCaptureAllowed', 'cameraCaptureAllowed'), 'providers': (),
+}
+STEP_SLOTS = {
+    'voice': ('tts', 'surface', 'reflection', 'router'), 'hearing': ('stt',),
+    'vision': ('vision', 'visionFilter'), 'pap': ('planner',),
+    'memory': ('memoryWriter', 'memoryEmbedding'), 'privacy': (), 'providers': SLOT_NAMES,
+}
+PREFERENCE_LABELS = {
+    'voiceEnabled': ('Spoken replies', 'Balasan bersuara'),
+    'automaticConversationEnabled': ('Automatic conversation', 'Percakapan otomatis'),
+    'pttEnabled': ('Push to talk', 'Tekan untuk bicara'),
+    'handsFreeEnabled': ('Hands-free hearing', 'Pendengaran tanpa tombol'),
+    'visionEnabled': ('Vision', 'Penglihatan'),
+    'visionCommentaryEnabled': ('Visual commentary', 'Komentar visual'),
+    'papEnabled': ('Photos / PAP', 'Foto / PAP'),
+    'memoryEnabled': ('Evidence-backed memory', 'Memori berbasis bukti'),
+    'screenCaptureAllowed': ('Allow screen capture when requested', 'Izinkan tangkapan layar saat diminta'),
+    'cameraCaptureAllowed': ('Allow camera capture when requested', 'Izinkan tangkapan kamera saat diminta'),
+}
+SLOT_LABELS = {
+    'llm': ('Chat', 'Obrolan'), 'surface': ('Surface reply', 'Balasan permukaan'),
+    'reflection': ('Reflection', 'Refleksi'), 'router': ('Conversation router', 'Perute percakapan'),
+    'planner': ('Photo planner', 'Perencana foto'), 'vision': ('Vision provider', 'Penyedia penglihatan'),
+    'visionFilter': ('Vision filter', 'Filter penglihatan'), 'stt': ('Speech recognition', 'Pengenalan ucapan'),
+    'tts': ('Speech synthesis', 'Sintesis ucapan'), 'memoryWriter': ('Memory writer', 'Penulis memori'),
+    'memoryEmbedding': ('Memory embedding', 'Embedding memori'),
+}
+DEFAULT_URLS = {'openaiCompatible': 'https://api.openai.com/v1',
+                'anthropicNative': 'https://api.anthropic.com/v1',
+                'fishAudio': 'wss://api.fish.audio/v1/tts', 'elevenLabs': 'https://api.elevenlabs.io',
+                'localEmbedding': 'http://127.0.0.1:8002'}
+_TRANSLATIONS = {}
+
+
+def _text(language, english, indonesian):
+    _TRANSLATIONS[english] = (english, indonesian)
+    _TRANSLATIONS[indonesian] = (english, indonesian)
+    return indonesian if language == 'id' else english
+
+
+def _object(raw):
+    """Parse public JSON without duplicate fields, nonfinite values or raw errors."""
+    try:
+        if len(raw.encode('utf-8')) > SETTINGS_LIMIT:
+            raise ValueError()
+        def pairs(items):
+            result = {}
+            for key, value in items:
+                if key in result:
+                    raise ValueError()
+                result[key] = value
+            return result
+        value = json.loads(raw or '{}', object_pairs_hook=pairs,
+                           parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+        if type(value) is not dict:
+            raise ValueError()
+        return value
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise SettingsError() from None
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False)
+
+
+def _merge(target, addition):
+    for key, entries in addition.items():
+        result = target.setdefault(key, {})
+        for name, value in entries.items():
+            if name in result and result[name] != value:
+                raise SettingsError()
+            result[name] = deepcopy(value)
+
+
+def _secrets_not_public(value):
+    def strings(item):
+        if isinstance(item, str):
+            return [item]
+        if isinstance(item, dict):
+            return [text for key, child in item.items() for text in [key, *strings(child)]]
+        if isinstance(item, list):
+            return [text for child in item for text in strings(child)]
+        return []
+    def secret_values(item):
+        if isinstance(item, str):
+            return [item]
+        if isinstance(item, dict):
+            return [text for child in item.values() for text in secret_values(child)]
+        return []
+    secrets = [text for record in value.get('secrets', {}).values()
+               for text in secret_values(record.get('values', {}))]
+    public = strings({key: child for key, child in value.items() if key != 'secrets'})
+    if any(secret and secret in text for secret in secrets for text in public):
+        raise SettingsError()
+
+
+def _supports(profile, slot):
+    return any(_profile_supports(candidate, slot) for candidate in
+               (profile, *(deep_merge(profile, model) for model in profile.get('models', {}).values())))
+
+
+def _profile_supports(profile, slot):
+    adapter = profile.get('adapter')
+    if adapter not in CAPABILITIES:
+        return False
+    capability = SLOT_CAPABILITIES[slot]
+    actual = dict(CAPABILITIES[adapter])
+    for key, flag in (('images', 'supportsImages'), ('stt', 'supportsStt'), ('jsonMode', 'supportsJsonMode')):
+        if flag in profile.get('flags', {}):
+            actual[key] = profile['flags'][flag]
+    actual.update(profile.get('capabilities', {}))
+    if slot == 'stt':
+        return adapter == 'openaiCompatible' and actual.get('stt', False)
+    if slot == 'vision':
+        return adapter in ('openaiCompatible', 'anthropicNative') and actual.get('llm') and actual.get('images')
+    return bool(CAPABILITIES[adapter].get(capability) and actual.get(capability))
+
+
+class ProviderEditor(QGroupBox):
+    """One explicitly edited provider; secret values never enter public JSON."""
+
+    changed = Signal()
+
+    def __init__(self, parent, language='en', *, adapters=ADAPTER_NAMES, title=None):
+        super().__init__(title or _text(language, 'Provider', 'Penyedia'), parent)
+        self.language = language
+        self.profile_id = QLineEdit()
+        self.adapter = QComboBox()
+        for name in adapters:
+            self.adapter.addItem(name, name)
+        self.base_url = QLineEdit(DEFAULT_URLS[self.adapter.currentData()])
+        self.extra = QPlainTextEdit('{}')
+        self.extra.setMaximumHeight(110)
+        self.api_key = QLineEdit()
+        self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.delete_key = QCheckBox(_text(language, 'Delete saved credential', 'Hapus kredensial tersimpan'))
+        layout = QFormLayout(self)
+        for title, field in ((('Profile ID', 'ID profil'), self.profile_id),
+                             (('Adapter', 'Adaptor'), self.adapter),
+                             (('Provider URL', 'Alamat penyedia'), self.base_url),
+                             (('Advanced profile JSON', 'JSON profil lanjutan'), self.extra),
+                             (('API key (blank keeps saved)', 'Kunci API (kosong mempertahankan)'), self.api_key)):
+            layout.addRow(_text(language, *title), field)
+        layout.addRow(self.delete_key)
+        for field in (self.profile_id, self.base_url, self.api_key):
+            field.textChanged.connect(self.changed)
+        self.adapter.currentIndexChanged.connect(self._adapter_changed)
+        self.extra.textChanged.connect(self.changed)
+        self.delete_key.toggled.connect(self.changed)
+
+    def _adapter_changed(self, *_):
+        if self.base_url.text() in DEFAULT_URLS.values():
+            self.base_url.setText(DEFAULT_URLS[self.adapter.currentData()])
+        self.changed.emit()
+
+    def load(self, name, profile=None):
+        profile = deepcopy(profile or {'adapter': self.adapter.itemData(0),
+                                        'baseUrl': DEFAULT_URLS[self.adapter.itemData(0)]})
+        self.profile_id.setText(name)
+        index = self.adapter.findData(profile.get('adapter'))
+        self.adapter.setCurrentIndex(max(0, index))
+        self.base_url.setText(profile.get('baseUrl', DEFAULT_URLS[self.adapter.currentData()]))
+        self.extra.setPlainText(_json({key: value for key, value in profile.items()
+                                      if key not in ('id', 'adapter', 'baseUrl')}))
+        self.clear_secrets()
+
+    def values(self):
+        name = self.profile_id.text().strip()
+        identifier(name)
+        extra = _object(self.extra.toPlainText())
+        if set(extra) & {'id', 'adapter', 'baseUrl'}:
+            raise SettingsError()
+        profile = {**extra, 'adapter': self.adapter.currentData(), 'baseUrl': self.base_url.text().strip()}
+        profile, _ = validate_profile(profile)
+        result = {'profiles': {name: profile}}
+        key = self.api_key.text()
+        if key and self.delete_key.isChecked():
+            raise SettingsError()
+        if key or self.delete_key.isChecked():
+            origin = endpoint(profile['baseUrl'], websocket=profile['adapter'] == 'fishAudio')
+            result['secrets'] = {name: {'origin': origin, **({'values': {'apiKey': key}} if key else {'delete': True})}}
+        _secrets_not_public(result)
+        return result
+
+    def clear_secrets(self):
+        self.api_key.clear()
+        self.delete_key.setChecked(False)
+
+
+class SlotEditor(QGroupBox):
+    """Select a saved profile or explicitly edit the provider for one native slot."""
+
+    changed = Signal()
+
+    def __init__(self, slot, parent, language='en'):
+        super().__init__(_text(language, *SLOT_LABELS[slot]), parent)
+        self.slot = slot
+        self.language = language
+        self.mode = QComboBox()
+        self.mode._localized_choices = True
+        choices = [(('Keep current configuration', 'Pertahankan konfigurasi'), 'unchanged'),
+                   (('Use saved provider', 'Gunakan penyedia tersimpan'), 'saved'),
+                   (('Edit provider', 'Ubah penyedia'), 'edit')]
+        if slot in FOLLOW_LLM_SLOTS:
+            choices.append((('Follow chat provider', 'Ikuti penyedia obrolan'), 'follow'))
+        choices.append((('Disable slot', 'Nonaktifkan slot'), 'disabled'))
+        for title, value in choices:
+            self.mode.addItem(_text(language, *title), value)
+        self.profile = QComboBox()
+        required = SLOT_CAPABILITIES[slot]
+        adapters = ('openaiCompatible', 'anthropicNative') if slot == 'vision' else (
+            ('openaiCompatible',) if slot == 'stt' else tuple(name for name in ADAPTER_NAMES if CAPABILITIES[name].get(required)))
+        self.provider = ProviderEditor(self, language, adapters=adapters)
+        self.profile_id, self.adapter, self.base_url = self.provider.profile_id, self.provider.adapter, self.provider.base_url
+        self.api_key, self.delete_key = self.provider.api_key, self.provider.delete_key
+        self.model = QLineEdit()
+        self.params, self.timeouts = QPlainTextEdit('{}'), QPlainTextEdit('{}')
+        self.params.setMaximumHeight(100)
+        self.timeouts.setMaximumHeight(75)
+        form = QFormLayout()
+        form.addRow(_text(language, 'Configuration', 'Konfigurasi'), self.mode)
+        form.addRow(_text(language, 'Saved provider', 'Penyedia tersimpan'), self.profile)
+        form.addRow(_text(language, 'Model', 'Model'), self.model)
+        form.addRow(_text(language, 'Parameters JSON', 'JSON parameter'), self.params)
+        form.addRow(_text(language, 'Timeouts JSON (ms)', 'JSON batas waktu (ms)'), self.timeouts)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(self.provider)
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        self.profile.currentIndexChanged.connect(self.changed)
+        self.model.textChanged.connect(self.changed)
+        self.params.textChanged.connect(self.changed)
+        self.timeouts.textChanged.connect(self.changed)
+        self.provider.changed.connect(self.changed)
+        self._mode_changed()
+
+    def _mode_changed(self, *_):
+        mode = self.mode.currentData()
+        self.profile.setEnabled(mode == 'saved')
+        self.provider.setEnabled(mode == 'edit')
+        for field in (self.model, self.params, self.timeouts):
+            field.setEnabled(mode in ('saved', 'edit'))
+        self.changed.emit()
+
+    def load(self, document):
+        profiles = document.get('profiles', {})
+        value = document.get('slots', {}).get(self.slot) or {}
+        configured = profiles.get(value.get('profile')) or {}
+        self.profile.clear()
+        self.profile.addItem(_text(self.language, 'Select provider', 'Pilih penyedia'), None)
+        for name, profile in profiles.items():
+            if profile and _supports(profile, self.slot):
+                self.profile.addItem(name, name)
+        selected = self.profile.findData(value.get('profile'))
+        self.profile.setCurrentIndex(max(0, selected))
+        default = {'adapter': self.adapter.itemData(0), 'baseUrl': DEFAULT_URLS[self.adapter.itemData(0)]}
+        if self.slot == 'stt':
+            default['flags'] = {'supportsStt': True}
+        elif self.slot == 'vision' and default['adapter'] == 'openaiCompatible':
+            default['flags'] = {'supportsImages': True}
+        self.provider.load(value.get('profile', 'setup-' + self.slot), configured or default)
+        self.model.setText(value.get('model', ''))
+        self.params.setPlainText(_json(value.get('params', {})))
+        self.timeouts.setPlainText(_json(value.get('timeouts', {})))
+        self.mode.setCurrentIndex(self.mode.findData('unchanged'))
+        self._mode_changed()
+
+    def values(self):
+        mode = self.mode.currentData()
+        if mode == 'unchanged':
+            return {}
+        if mode in ('follow', 'disabled'):
+            return {'slots': {self.slot: {'followLlm': True} if mode == 'follow' else None}}
+        result = self.provider.values() if mode == 'edit' else {}
+        name = self.provider.profile_id.text().strip() if mode == 'edit' else self.profile.currentData()
+        slot = {'profile': name, 'model': self.model.text().strip()}
+        for key, widget in (('params', self.params), ('timeouts', self.timeouts)):
+            parsed = _object(widget.toPlainText())
+            if parsed:
+                slot[key] = parsed
+        checked, _ = validate_slot(slot)
+        result['slots'] = {self.slot: checked}
+        _secrets_not_public(result)
+        return result
+
+    def clear_secrets(self):
+        self.provider.clear_secrets()
+
+
+class FormWidget(QWidget):
+    """One form owns its loaded values, revision and unsubmitted secrets."""
+
+    changed = Signal(int)
+
+    def __init__(self, step, parent=None, language='en'):
+        super().__init__(parent)
+        if step not in STEP_PREFERENCES:
+            raise ValueError('Unknown native settings form.')
+        self.step, self.language = step, language
+        self.revision = 0
+        self._dirty, self._loading = False, False
+        self._document = {}
+        self.checkboxes, self.slots, self.files = {}, {}, {}
+        layout = QVBoxLayout(self)
+        for key in STEP_PREFERENCES[step]:
+            widget = QCheckBox(_text(language, *PREFERENCE_LABELS[key]))
+            self.checkboxes[key] = widget
+            widget.toggled.connect(self._edited)
+            layout.addWidget(widget)
+        if step in ('voice', 'hearing', 'vision'):
+            label = QLabel(_text(language, 'Saving does not start audio or capture. Provider checks are explicit.',
+                                 'Menyimpan tidak memulai audio atau tangkapan. Uji penyedia dilakukan secara eksplisit.'))
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        if step == 'pap':
+            self._build_pap(layout)
+        if step == 'memory':
+            self.managed_embedding = QCheckBox(_text(language, 'Use managed embedding when installed',
+                                                     'Gunakan embedding terkelola setelah terpasang'))
+            self.embedding_device = QComboBox()
+            for value in ('auto', 'cpu', 'cuda'):
+                self.embedding_device.addItem(value, value)
+            layout.addWidget(self.managed_embedding)
+            form = QFormLayout()
+            form.addRow(_text(language, 'Embedding device', 'Perangkat embedding'), self.embedding_device)
+            layout.addLayout(form)
+            self.managed_embedding.toggled.connect(self._edited)
+            self.embedding_device.currentIndexChanged.connect(self._edited)
+            note = QLabel(_text(language, 'This selection installs no engine or model.', 'Pilihan ini tidak memasang mesin atau model.'))
+            layout.addWidget(note)
+        if step == 'providers':
+            self.edit_profile = QCheckBox(_text(language, 'Edit standalone provider', 'Ubah penyedia mandiri'))
+            self.profile_choice = QComboBox()
+            self.provider_editor = ProviderEditor(self, language)
+            layout.addWidget(self.edit_profile)
+            layout.addWidget(self.profile_choice)
+            layout.addWidget(self.provider_editor)
+            self.edit_profile.toggled.connect(self._standalone_enabled)
+            self.profile_choice.currentIndexChanged.connect(self._standalone_selected)
+            self.provider_editor.changed.connect(self._edited)
+            self.provider_editor.setEnabled(False)
+        for slot in STEP_SLOTS[step]:
+            widget = SlotEditor(slot, self, language)
+            self.slots[slot] = widget
+            widget.changed.connect(self._edited)
+            layout.addWidget(widget)
+        layout.addStretch()
+        self.load({})
+
+    @property
+    def dirty(self):
+        return self._dirty
+
+    @property
+    def enabled(self):
+        return any(widget.isChecked() for widget in self.checkboxes.values())
+
+    @property
+    def draft_revision(self):
+        return self.revision
+
+    def snapshot(self):
+        return {'step': self.step, 'revision': self.revision, 'dirty': self.dirty}
+
+    def set_language(self, language):
+        if language not in ('id', 'en'):
+            raise ValueError('Unsupported form language.')
+        loading, self._loading = self._loading, True
+        try:
+            self.language = language
+            for widget in self.findChildren(QWidget):
+                if isinstance(widget, (SlotEditor, ProviderEditor)):
+                    widget.language = language
+                if isinstance(widget, QGroupBox):
+                    pair = _TRANSLATIONS.get(widget.title())
+                    if pair:
+                        widget.setTitle(_text(language, *pair))
+                elif isinstance(widget, (QLabel, QPushButton, QCheckBox)):
+                    pair = _TRANSLATIONS.get(widget.text())
+                    if pair:
+                        widget.setText(_text(language, *pair))
+                elif isinstance(widget, QComboBox):
+                    for index in range(widget.count()):
+                        if widget.itemData(index) is None or getattr(widget, '_localized_choices', False):
+                            pair = _TRANSLATIONS.get(widget.itemText(index))
+                            if pair:
+                                widget.setItemText(index, _text(language, *pair))
+        finally:
+            self._loading = loading
+
+    def _edited(self, *_):
+        if not self._loading:
+            self.revision += 1
+            self._dirty = True
+            self.changed.emit(self.revision)
+
+    def _build_pap(self, layout):
+        self.provider = QComboBox()
+        self.provider._localized_choices = True
+        for title, value in ((('Local auto', 'Lokal otomatis'), 'auto'),
+                             (('External ComfyUI', 'ComfyUI eksternal'), 'comfyui'),
+                             (('Managed ComfyUI', 'ComfyUI terkelola'), 'comfyui-managed'),
+                             (('sd.cpp', 'sd.cpp'), 'sdcpp'), (('Cloudflare', 'Cloudflare'), 'cloud')):
+            self.provider.addItem(_text(self.language, *title), value)
+        self.preset = QComboBox()
+        for value in ('cepat', 'kualitas', 'hemat'):
+            self.preset.addItem(value, value)
+        self.comfy_url = QLineEdit('http://127.0.0.1:8000')
+        self.allow_lan = QCheckBox(_text(self.language, 'Allow selected LAN endpoint', 'Izinkan alamat LAN terpilih'))
+        self.daily_limit, self.cooldown_ms, self.max_queue = QSpinBox(), QSpinBox(), QSpinBox()
+        for widget, high, value in ((self.daily_limit, 10000, 20), (self.cooldown_ms, 86400000, 60000), (self.max_queue, 32, 1)):
+            widget.setRange(0, high)
+            widget.setValue(value)
+            widget.valueChanged.connect(self._edited)
+        form = QFormLayout()
+        for title, field in ((('Provider', 'Penyedia'), self.provider), (('Preset', 'Preset'), self.preset),
+                             (('ComfyUI URL', 'Alamat ComfyUI'), self.comfy_url),
+                             (('Daily limit', 'Batas harian'), self.daily_limit),
+                             (('Cooldown (ms)', 'Jeda foto (ms)'), self.cooldown_ms),
+                             (('Queued jobs', 'Pekerjaan antrean'), self.max_queue)):
+            form.addRow(_text(self.language, *title), field)
+        form.addRow(self.allow_lan)
+        for key, title in (('cardPath', ('Character card JSON', 'JSON kartu karakter')),
+                           ('referencePath', ('Reference image', 'Gambar referensi')),
+                           ('workflowPath', ('Workflow JSON', 'JSON alur kerja')),
+                           ('mappingPath', ('Mapping JSON', 'JSON pemetaan'))):
+            field, button = QLineEdit(), QPushButton(_text(self.language, 'Choose…', 'Pilih…'))
+            self.files[key] = field
+            button.clicked.connect(lambda checked=False, name=key: self.choose_file(name))
+            field.textChanged.connect(self._edited)
+            form.addRow(_text(self.language, *title), field)
+            form.addRow(button)
+        self.cloud_account = QLineEdit()
+        self.cloud_token = QLineEdit()
+        self.cloud_token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.delete_cloud_token = QCheckBox(_text(self.language, 'Delete saved Cloudflare token', 'Hapus token Cloudflare tersimpan'))
+        form.addRow(_text(self.language, 'Cloudflare account', 'Akun Cloudflare'), self.cloud_account)
+        form.addRow(_text(self.language, 'Cloudflare token (blank keeps saved)', 'Token Cloudflare (kosong mempertahankan)'), self.cloud_token)
+        form.addRow(self.delete_cloud_token)
+        layout.addLayout(form)
+        note = QLabel(_text(self.language, 'Managed engines are not installed by saving. Cloud is selected explicitly.',
+                             'Menyimpan tidak memasang mesin terkelola. Cloud dipilih secara eksplisit.'))
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        for widget in (self.provider, self.preset):
+            widget.currentIndexChanged.connect(self._edited)
+        for widget in (self.comfy_url, self.cloud_account, self.cloud_token):
+            widget.textChanged.connect(self._edited)
+        self.allow_lan.toggled.connect(self._edited)
+        self.delete_cloud_token.toggled.connect(self._edited)
+
+    def choose_file(self, key):
+        pattern = 'Images (*.png *.jpg *.jpeg *.webp)' if key == 'referencePath' else 'JSON (*.json)'
+        selected, _ = QFileDialog.getOpenFileName(self, _text(self.language, 'Select photo data', 'Pilih data foto'), '', pattern)
+        if selected:
+            self.files[key].setText(selected)
+
+    def _standalone_enabled(self, enabled):
+        self.provider_editor.setEnabled(enabled)
+        self._edited()
+
+    def _standalone_selected(self, *_):
+        selected = self.profile_choice.currentData()
+        self.provider_editor.load(selected or '', self._document.get('profiles', {}).get(selected))
+        self._edited()
+
+    def load(self, document):
+        self._loading = True
+        try:
+            self._document = deepcopy(document)
+            for key, checkbox in self.checkboxes.items():
+                checkbox.setChecked(document.get('preferences', {}).get(key, False))
+            for slot in self.slots.values():
+                slot.load(document)
+            if self.step == 'pap':
+                images = document.get('images', {})
+                for key, widget, default in (('provider', self.provider, 'auto'), ('preset', self.preset, 'cepat')):
+                    widget.setCurrentIndex(max(0, widget.findData(images.get(key, default))))
+                self.comfy_url.setText(images.get('comfyuiUrl', 'http://127.0.0.1:8000'))
+                self.allow_lan.setChecked(images.get('allowLan', False))
+                for key, default, widget in (('dailyLimit', 20, self.daily_limit), ('cooldownMs', 60000, self.cooldown_ms), ('maxQueue', 1, self.max_queue)):
+                    widget.setValue(images.get(key, default))
+                for key, widget in self.files.items():
+                    widget.setText(images.get(key, ''))
+                self.cloud_account.setText(images.get('cloud', {}).get('accountId', ''))
+            elif self.step == 'memory':
+                self.managed_embedding.setChecked(document.get('memory', {}).get('managedEmbedding', False))
+                self.embedding_device.setCurrentIndex(max(0, self.embedding_device.findData(document.get('memory', {}).get('embeddingDevice', 'auto'))))
+            elif self.step == 'providers':
+                self.profile_choice.clear()
+                self.profile_choice.addItem(_text(self.language, 'New provider', 'Penyedia baru'), None)
+                for name, profile in document.get('profiles', {}).items():
+                    if profile is not None:
+                        self.profile_choice.addItem(name, name)
+                self.edit_profile.setChecked(False)
+                self._standalone_selected()
+                self.provider_editor.setEnabled(False)
+            self.clear_secrets()
+        finally:
+            self._loading = False
+            self.revision += 1
+            self._dirty = False
+
+    def values(self):
+        result = {'preferences': {key: checkbox.isChecked() for key, checkbox in self.checkboxes.items()}} if self.checkboxes else {}
+        for slot in self.slots.values():
+            _merge(result, slot.values())
+        if self.step == 'pap':
+            images = deepcopy(self._document.get('images', {}))
+            images.update({'provider': self.provider.currentData(), 'preset': self.preset.currentData(),
+                           'comfyuiUrl': self.comfy_url.text().strip(), 'allowLan': self.allow_lan.isChecked(),
+                           'dailyLimit': self.daily_limit.value(), 'cooldownMs': self.cooldown_ms.value(),
+                           'maxQueue': self.max_queue.value(), **{key: field.text().strip() for key, field in self.files.items()}})
+            account, token = self.cloud_account.text().strip(), self.cloud_token.text()
+            if account or images.get('cloud') is not None or self.provider.currentData() == 'cloud':
+                images['cloud'] = {'accountId': account, 'model': '@cf/black-forest-labs/flux-2-klein-9b'}
+            result['images'] = images
+            if token and self.delete_cloud_token.isChecked():
+                raise SettingsError()
+            if token or self.delete_cloud_token.isChecked():
+                result['secrets'] = {'pap-cloudflare': {'origin': 'https://api.cloudflare.com',
+                    **({'values': {'apiKey': token}} if token else {'delete': True})}}
+        elif self.step == 'memory':
+            memory = deepcopy(self._document.get('memory', {}))
+            memory.update({'managedEmbedding': self.managed_embedding.isChecked(), 'embeddingDevice': self.embedding_device.currentData()})
+            result['memory'] = memory
+        elif self.step == 'providers' and self.edit_profile.isChecked():
+            _merge(result, self.provider_editor.values())
+        _secrets_not_public(result)
+        return deepcopy(result)
+
+    def skip_values(self):
+        if self.step not in ('voice', 'hearing', 'vision', 'pap', 'memory'):
+            raise ValueError('This settings form is not optional.')
+        return {'preferences': {key: False for key in STEP_PREFERENCES[self.step]}}
+
+    def skip(self):
+        values = self.skip_values()
+        for checkbox in self.checkboxes.values():
+            checkbox.setChecked(False)
+        self.clear_secrets()
+        return values
+
+    def clear_secrets(self):
+        for slot in self.slots.values():
+            slot.clear_secrets()
+        if self.step == 'pap':
+            self.cloud_token.clear()
+            self.delete_cloud_token.setChecked(False)
+        elif self.step == 'providers':
+            self.provider_editor.clear_secrets()
+
+
+class SettingsForms(QObject):
+    """Holder whose selective reload never replaces another form's unsaved draft."""
+
+    def __init__(self, parent=None, language='en'):
+        super().__init__(parent)
+        self.forms = {step: FormWidget(step, parent, language) for step in STEP_PREFERENCES}
+
+    def form(self, step):
+        return self.forms[step]
+
+    def load(self, document):
+        for form in self.forms.values():
+            form.load(document)
+
+    def reload_selected(self, step, document):
+        self.form(step).load(document)
+
+    def set_language(self, language):
+        for form in self.forms.values():
+            form.set_language(language)
+
+    def clear_secrets(self):
+        for form in self.forms.values():
+            form.clear_secrets()
