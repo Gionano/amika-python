@@ -1,0 +1,2438 @@
+{
+  "schemaVersion": 4,
+  "components": [
+    {
+      "id": "comfyui-portable",
+      "name": "ComfyUI portable",
+      "version": "v0.42.1",
+      "commit": "",
+      "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+      "sha256": "496afd18790ec685d99ebba2edf200d7371a29fbdd3a992bb0f4f52f244a6874",
+      "sizeBytes": 2018444114,
+      "licenseName": "GNU General Public License v3.0",
+      "licenseUrl": "https://github.com/Comfy-Org/ComfyUI/blob/63be2f9b82ad0dac88a7ceaa28a9cf3154125a18/LICENSE",
+      "kind": "runtime",
+      "destination": "runtime/comfyui",
+      "role": "runtime",
+      "required": true,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    },
+    {
+      "id": "comfyui-gguf-node",
+      "name": "ComfyUI-GGUF custom node (leejet fork)",
+      "version": "",
+      "commit": "373048b8403a7820620065210a691263d4da0a61",
+      "url": "https://github.com/leejet/ComfyUI-GGUF/archive/373048b8403a7820620065210a691263d4da0a61.zip",
+      "sha256": "692c367072b6c1ec87ac9f3410c8e2563dfb8c0bb7f4abead09a8d6515c67169",
+      "sizeBytes": 38557,
+      "licenseName": "Apache-2.0",
+      "licenseUrl": "https://github.com/leejet/ComfyUI-GGUF/blob/373048b8403a7820620065210a691263d4da0a61/LICENSE",
+      "kind": "custom-node",
+      "destination": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF",
+      "role": "node",
+      "required": true,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    },
+    {
+      "id": "7zip-extractor",
+      "name": "7-Zip portable extractor",
+      "version": "26.06",
+      "commit": "",
+      "url": "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
+      "sha256": "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc",
+      "sizeBytes": 600064,
+      "licenseName": "GNU Lesser General Public License v2.1 or later (7-Zip)",
+      "licenseUrl": "https://github.com/ip7z/7zip/blob/26.06/DOC/License.txt",
+      "kind": "extractor",
+      "destination": "runtime/tools/7zip",
+      "role": "runtime_library",
+      "required": false,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    },
+    {
+      "id": "models[0]",
+      "name": "Qwen-Image 2.1 Uncensored diffusion GGUF Q5_K_M",
+      "version": "7959e658915f52274897fb573ffeda49de8dc16b",
+      "commit": "",
+      "url": "https://huggingface.co/abenzerps/Qwen-Image-2.1-Uncensored-Quantized/resolve/7959e658915f52274897fb573ffeda49de8dc16b/qwen-image-2.1-UC-Q5_K_M.gguf",
+      "sha256": "af0bf278cf16d204fb31c384dc82fd41dca82d976b15fe9305a60c726fd6f821",
+      "sizeBytes": 5221284640,
+      "licenseName": "Qwen Research License Agreement",
+      "licenseUrl": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+      "kind": "diffusion_models",
+      "destination": "models/diffusion_models/qwen-image-2.1-UC-Q5_K_M.gguf",
+      "role": "diffusion",
+      "required": true,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    },
+    {
+      "id": "models[1]",
+      "name": "Qwen-Image 2.1 VAE BF16",
+      "version": "0217efd1d9c9452e84f6448903d6e21bfa171ffd",
+      "commit": "",
+      "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/0217efd1d9c9452e84f6448903d6e21bfa171ffd/vae/qwen_image_2.1_vae_bf16.safetensors",
+      "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
+      "sizeBytes": 675509688,
+      "licenseName": "Qwen Research License Agreement",
+      "licenseUrl": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+      "kind": "vae",
+      "destination": "models/vae/qwen_image_2.1_vae_bf16.safetensors",
+      "role": "vae",
+      "required": true,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    },
+    {
+      "id": "models[4]",
+      "name": "Qwen3-VL 8B ComfyUI text encoder INT8 ConvRot",
+      "version": "0217efd1d9c9452e84f6448903d6e21bfa171ffd",
+      "commit": "",
+      "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/0217efd1d9c9452e84f6448903d6e21bfa171ffd/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+      "sha256": "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f",
+      "sizeBytes": 9350798360,
+      "licenseName": "Qwen Research License Agreement",
+      "licenseUrl": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+      "kind": "text_encoders",
+      "destination": "models/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+      "role": "text_encoder",
+      "required": true,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    },
+    {
+      "id": "comfyui-terms-7zip",
+      "name": "7zip license terms",
+      "version": "d3296e39e1f1f92c7b41c0c3848e65640428d42d",
+      "url": "https://raw.githubusercontent.com/ip7z/7zip/d3296e39e1f1f92c7b41c0c3848e65640428d42d/DOC/License.txt",
+      "sha256": "dac8389b6bc39339537bc351772106afe7951cb242cdf03e855b67c3a683deb1",
+      "sizeBytes": 6190,
+      "licenseName": "GNU Lesser General Public License v2.1 or later (7-Zip)",
+      "licenseUrl": "https://github.com/ip7z/7zip/blob/26.06/DOC/License.txt",
+      "kind": "file",
+      "destination": "licenses/comfyui/7zip.txt",
+      "role": "license",
+      "required": true,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    },
+    {
+      "id": "comfyui-terms-qwen-image",
+      "name": "qwen-image license terms",
+      "version": "d26bb61231c349cf6b7896fa83353113880e1ba3",
+      "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/resolve/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+      "sha256": "8dc973f024ff95966bea25866efa443fd16776dcb1001e681e3d467ea572b28d",
+      "sizeBytes": 7831,
+      "licenseName": "Qwen Research License Agreement",
+      "licenseUrl": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+      "kind": "file",
+      "destination": "licenses/comfyui/qwen-image.txt",
+      "role": "license",
+      "required": true,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    },
+    {
+      "id": "comfyui-terms-sentencepiece",
+      "name": "sentencepiece license terms",
+      "version": "e0cce7d37b065b5140349dbe12c6bcf6192fdd78",
+      "url": "https://raw.githubusercontent.com/google/sentencepiece/e0cce7d37b065b5140349dbe12c6bcf6192fdd78/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "sizeBytes": 11358,
+      "licenseName": "SentencePiece Apache-2.0",
+      "licenseUrl": "https://github.com/google/sentencepiece/blob/e0cce7d37b065b5140349dbe12c6bcf6192fdd78/LICENSE",
+      "kind": "file",
+      "destination": "licenses/comfyui/sentencepiece.txt",
+      "role": "license",
+      "required": true,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    },
+    {
+      "id": "comfyui-wheel-gguf",
+      "name": "gguf wheel",
+      "version": "0.19.0",
+      "url": "https://files.pythonhosted.org/packages/b3/bb/d71d6da82763528c2c2ed6b59a9d6142c6595545a4c448e2085d155e88c2/gguf-0.19.0-py3-none-any.whl",
+      "sha256": "70bcd10edfe697fb2dad6e40af2234b9d8ece9a41a99761405121ebda1c3c1cd",
+      "sizeBytes": 118475,
+      "licenseName": "GGUF Python package MIT license",
+      "licenseUrl": "https://files.pythonhosted.org/packages/b3/bb/d71d6da82763528c2c2ed6b59a9d6142c6595545a4c448e2085d155e88c2/gguf-0.19.0-py3-none-any.whl",
+      "kind": "wheel",
+      "destination": "wheels/comfyui/gguf-0.19.0-py3-none-any.whl",
+      "role": "package",
+      "required": true,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    },
+    {
+      "id": "comfyui-wheel-protobuf",
+      "name": "protobuf wheel",
+      "version": "7.36.2",
+      "url": "https://files.pythonhosted.org/packages/8a/55/b77bda4e5e5f5971fb51b07663694690e9afdb9402136c16a522bd621cad/protobuf-7.36.2-cp310-abi3-win_amd64.whl",
+      "sha256": "a300819d441e078a5608c0d3c709796bb548136058fda017ae51d425b44fd353",
+      "sizeBytes": 456514,
+      "licenseName": "Protocol Buffers BSD-3-Clause license",
+      "licenseUrl": "https://files.pythonhosted.org/packages/8a/55/b77bda4e5e5f5971fb51b07663694690e9afdb9402136c16a522bd621cad/protobuf-7.36.2-cp310-abi3-win_amd64.whl",
+      "kind": "wheel",
+      "destination": "wheels/comfyui/protobuf-7.36.2-cp310-abi3-win_amd64.whl",
+      "role": "package",
+      "required": true,
+      "engines": [
+        "comfyui"
+      ],
+      "when": {
+        "os": "win32",
+        "gpuVendor": "any"
+      }
+    }
+  ],
+  "contracts": [
+    {
+      "schema_version": 1,
+      "engine": "comfyui",
+      "variant": "",
+      "source_component_ids": [
+        "7zip-extractor",
+        "comfyui-gguf-node",
+        "comfyui-portable",
+        "comfyui-terms-7zip",
+        "comfyui-terms-qwen-image",
+        "comfyui-terms-sentencepiece",
+        "comfyui-wheel-gguf",
+        "comfyui-wheel-protobuf",
+        "models[0]",
+        "models[1]",
+        "models[4]"
+      ],
+      "python": {
+        "component_id": "comfyui-portable",
+        "version": "3.13.14",
+        "implementation": "cpython",
+        "abi_tag": "cp313",
+        "platform_tag": "win_amd64",
+        "environment_strategy": "offline_embedded",
+        "executable": {
+          "path": "runtime/comfyui/python_embeded/python.exe",
+          "sha256": "ef8f51028ac5329641985112f8efb1c2d4c47c86b8011ddf7e6fae21e2b4e5a1",
+          "size_bytes": 105696,
+          "component_id": "comfyui-portable"
+        },
+        "stdlib_files": [
+          {
+            "path": "runtime/comfyui/python_embeded/python313._pth",
+            "sha256": "5caee11a202b73328941593a3bea1a0540ddafc15a2fafc939be4520dd96e381",
+            "size_bytes": 98,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/python313.zip",
+            "sha256": "080084107afc68721db190b71c2c344a348509687083629b5728f587ef3f8939",
+            "size_bytes": 3814607,
+            "component_id": "comfyui-portable"
+          }
+        ],
+        "native_files": [
+          {
+            "path": "runtime/comfyui/python_embeded/_asyncio.pyd",
+            "sha256": "2d13fa4b5ef94464bb94e2ec613eceb5bbad70c8e7e05f0e8ef25f6078397cdc",
+            "size_bytes": 72928,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_bz2.pyd",
+            "sha256": "76a33e2baa3880aa46290cc7d5810b3155c5e2f5a1cc7d3f7b751f6434144ada",
+            "size_bytes": 86752,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_ctypes.pyd",
+            "sha256": "75687620596877b0dde462e74ae12140d695b3c78df3c6c099d55717768dde42",
+            "size_bytes": 134368,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_decimal.pyd",
+            "sha256": "906964c01d04b360c316a2bb86d03d9ca9864e039baa01fa866815e6dce4a9b1",
+            "size_bytes": 286432,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_elementtree.pyd",
+            "sha256": "98474a51706eaff41ec303e0ae3b91605fbf9112daad837007793e53f482f1c9",
+            "size_bytes": 135904,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_hashlib.pyd",
+            "sha256": "5eb4a2aa9e28b49cb2a4f6ecee21f3c2b629b43a0709bad1d7e6204bac74eac2",
+            "size_bytes": 69344,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_lzma.pyd",
+            "sha256": "f221ed5f1c2789aa357f3c2dc4cd22af134b4b91acb3fb78f9fa5f7f9a7b62e4",
+            "size_bytes": 159456,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_multiprocessing.pyd",
+            "sha256": "c04d2822d62f675df86d748ee552918e6ef2de5659ad2ce91dda5e10ecf35fc7",
+            "size_bytes": 38112,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_overlapped.pyd",
+            "sha256": "579438a55311bf39b32145b8dec7846bd6830dfa461345236a37cc0c833a4a51",
+            "size_bytes": 57568,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_queue.pyd",
+            "sha256": "6d77d15d668cb5ddff53cff1479dffc97db5858451d4b98f6e60a23cfb529e01",
+            "size_bytes": 35552,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_socket.pyd",
+            "sha256": "ba944001aa6b53350f8c64e93643742abf1a08dd07c7dbbc13996e7d4d8a9efa",
+            "size_bytes": 86752,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_sqlite3.pyd",
+            "sha256": "ff76e7c20008fa59e8cd9c6bb8ec47f689a2cc2dc0c9b8ad9e19572b37b9d7db",
+            "size_bytes": 131296,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_ssl.pyd",
+            "sha256": "1cf939510359f5aa3c5f51a0ad994d9b819f5603dd100872cd30a1e25cd83f05",
+            "size_bytes": 181984,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_uuid.pyd",
+            "sha256": "e196b2a878b8a57976e9ab5d7610e35a85e2fe3043fd3952934a54b415bd2854",
+            "size_bytes": 27872,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_wmi.pyd",
+            "sha256": "ca38a50c27413a5acfd14b30b0433fcf80a64ad0020e41aceeb3666f8439aba4",
+            "size_bytes": 39648,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/_zoneinfo.pyd",
+            "sha256": "ce3d9885aa50aed7e21a5ef90393d2bcad0f155999419fe9397a190180e39a0f",
+            "size_bytes": 50912,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/libcrypto-3.dll",
+            "sha256": "09499e186cf0e434ffa17ad153aa9a66d6048c54a2c03b823e2a06c49d9affe4",
+            "size_bytes": 5238520,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/libffi-8.dll",
+            "sha256": "eff52743773eb550fcc6ce3efc37c85724502233b6b002a35496d828bd7b280a",
+            "size_bytes": 39696,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/libssl-3.dll",
+            "sha256": "28c395290279fa4f4f54a57b85cd66d853895f925fefb8f6fdebc0d8b1cdd07c",
+            "size_bytes": 794872,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/pyexpat.pyd",
+            "sha256": "1037b8bfb0cd313119b09b4ee76ff85dffa49ba9a334f36013b8b871ad29d0e8",
+            "size_bytes": 221920,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/python3.dll",
+            "sha256": "16f109e8411bc08341497c87704b7cf0d22a2678f1e3a7dca416ea7bff995469",
+            "size_bytes": 72416,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/python313.dll",
+            "sha256": "3a7a6170ea840bf2a2a76d05b687b946fcdc8d0cfedfe159012b38f1e8959a7c",
+            "size_bytes": 6132448,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/select.pyd",
+            "sha256": "a208997eb871b5c7785eb9bcc6a22ba8c43262255b59a3394fbe9912f38b4692",
+            "size_bytes": 32992,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/sqlite3.dll",
+            "sha256": "4b37aa9be1f66e27096da257d46fa680b74e47179f5d2137af82aeca9466d2ef",
+            "size_bytes": 1584864,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/unicodedata.pyd",
+            "sha256": "7f8d28574732959cdb1188127fe3494c3618b602eede69c0a71846f0b5cc8a15",
+            "size_bytes": 712928,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/vcruntime140.dll",
+            "sha256": "052ad6a20d375957e82aa6a3c441ea548d89be0981516ca7eb306e063d5027f4",
+            "size_bytes": 120400,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/vcruntime140_1.dll",
+            "sha256": "6a99bc0128e0c7d6cbbf615fcc26909565e17d4ca3451b97f8987f9c6acbc6c8",
+            "size_bytes": 49776,
+            "component_id": "comfyui-portable"
+          },
+          {
+            "path": "runtime/comfyui/python_embeded/winsound.pyd",
+            "sha256": "fa7d312f38852a3b7ba02e628e0d196a4cfd7b1743f48f8643cfb578294649c4",
+            "size_bytes": 31968,
+            "component_id": "comfyui-portable"
+          }
+        ],
+        "marker_environment": [
+          [
+            "implementation_name",
+            "cpython"
+          ],
+          [
+            "implementation_version",
+            "3.13.14"
+          ],
+          [
+            "os_name",
+            "nt"
+          ],
+          [
+            "platform_machine",
+            "AMD64"
+          ],
+          [
+            "platform_python_implementation",
+            "CPython"
+          ],
+          [
+            "platform_release",
+            "10"
+          ],
+          [
+            "platform_system",
+            "Windows"
+          ],
+          [
+            "platform_version",
+            "10.0.19041"
+          ],
+          [
+            "python_full_version",
+            "3.13.14"
+          ],
+          [
+            "python_version",
+            "3.13"
+          ],
+          [
+            "sys_platform",
+            "win32"
+          ]
+        ]
+      },
+      "wheels": [
+        {
+          "name": "gguf",
+          "version": "0.19.0",
+          "component_id": "comfyui-wheel-gguf",
+          "filename": "gguf-0.19.0-py3-none-any.whl",
+          "metadata_sha256": "c6ed6e4d4dbb4b46f32855b4189599c568d5617a012345aa9249b3acf7204a03",
+          "wheel_metadata_sha256": "10612f4a984562a5cab36dfe91005ec8da093f59eb4fc649290a22e69e4360bf",
+          "record_sha256": "ea42fee6a926c332d24fa08dd6e0dfb0ec6b30fb25a87234c968b165ed23e816",
+          "requires_python": ">=3.10",
+          "requires_dist": [
+            "numpy>=1.17",
+            "pyside6<7.0,>=6.9; (python_version >= \"3.9\" and python_version < \"3.14\") and extra == \"gui\"",
+            "pyyaml>=5.1",
+            "requests>=2.25",
+            "tqdm>=4.27"
+          ],
+          "dependencies": [
+            "numpy",
+            "pyyaml",
+            "requests",
+            "tqdm"
+          ],
+          "tags": [
+            "py3-none-any"
+          ],
+          "extras": [],
+          "provided_extras": [
+            "gui"
+          ],
+          "license_ids": [
+            "comfyui-wheel-gguf"
+          ]
+        },
+        {
+          "name": "protobuf",
+          "version": "7.36.2",
+          "component_id": "comfyui-wheel-protobuf",
+          "filename": "protobuf-7.36.2-cp310-abi3-win_amd64.whl",
+          "metadata_sha256": "445916389cc3a87d5f815d763192372a17a221339d474cb661523157bf07d61c",
+          "wheel_metadata_sha256": "30d18a8aa5737049bf47ec7833f079f591ab68a9aef577a21773d55a595d7ece",
+          "record_sha256": "1f0c2136a17ccff253f0bf6e6c907328a250b88299f7699fc6314e13798cc0cd",
+          "requires_python": ">=3.10",
+          "requires_dist": [],
+          "dependencies": [],
+          "tags": [
+            "cp310-abi3-win_amd64"
+          ],
+          "extras": [],
+          "provided_extras": [],
+          "license_ids": [
+            "comfyui-wheel-protobuf"
+          ]
+        }
+      ],
+      "roots": [
+        "aiohttp==3.14.3",
+        "gguf==0.19.0",
+        "numpy==2.5.3",
+        "pillow==12.3.0",
+        "pip==26.2.1",
+        "protobuf==7.36.2",
+        "pyyaml==6.0.3",
+        "safetensors==0.8.0",
+        "sentencepiece==0.2.2",
+        "torch==2.14.0+cu130"
+      ],
+      "bootstrap_seed": [
+        "pip"
+      ],
+      "licenses": [
+        {
+          "id": "7zip",
+          "name": "GNU Lesser General Public License v2.1 or later (7-Zip)",
+          "url": "https://github.com/ip7z/7zip/blob/26.06/DOC/License.txt",
+          "terms_file": {
+            "path": "licenses/comfyui/7zip.txt",
+            "sha256": "dac8389b6bc39339537bc351772106afe7951cb242cdf03e855b67c3a683deb1",
+            "size_bytes": 6190,
+            "component_id": "comfyui-terms-7zip"
+          }
+        },
+        {
+          "id": "comfyui",
+          "name": "GNU General Public License v3.0",
+          "url": "https://github.com/Comfy-Org/ComfyUI/blob/63be2f9b82ad0dac88a7ceaa28a9cf3154125a18/LICENSE",
+          "terms_file": {
+            "path": "runtime/comfyui/ComfyUI/LICENSE",
+            "sha256": "230184f60bae2feaf244f10a8bac053c8ff33a183bcc365b4d8b876d2b7f4809",
+            "size_bytes": 35823,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "comfyui-gguf",
+          "name": "Apache-2.0",
+          "url": "https://github.com/leejet/ComfyUI-GGUF/blob/373048b8403a7820620065210a691263d4da0a61/LICENSE",
+          "terms_file": {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/LICENSE",
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+            "size_bytes": 11357,
+            "component_id": "comfyui-gguf-node"
+          }
+        },
+        {
+          "id": "comfyui-wheel-gguf",
+          "name": "GGUF Python package MIT license",
+          "url": "https://files.pythonhosted.org/packages/b3/bb/d71d6da82763528c2c2ed6b59a9d6142c6595545a4c448e2085d155e88c2/gguf-0.19.0-py3-none-any.whl",
+          "terms_file": {
+            "path": "wheels/comfyui/gguf-0.19.0-py3-none-any.whl/gguf-0.19.0.dist-info/licenses/LICENSE",
+            "sha256": "ef78c7e6659e34c798194f0d344e807c722de70cbca1359ef54772661e11ca38",
+            "size_bytes": 1072,
+            "component_id": "comfyui-wheel-gguf"
+          }
+        },
+        {
+          "id": "comfyui-wheel-protobuf",
+          "name": "Protocol Buffers BSD-3-Clause license",
+          "url": "https://files.pythonhosted.org/packages/8a/55/b77bda4e5e5f5971fb51b07663694690e9afdb9402136c16a522bd621cad/protobuf-7.36.2-cp310-abi3-win_amd64.whl",
+          "terms_file": {
+            "path": "wheels/comfyui/protobuf-7.36.2-cp310-abi3-win_amd64.whl/protobuf-7.36.2.dist-info/LICENSE",
+            "sha256": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d",
+            "size_bytes": 1732,
+            "component_id": "comfyui-wheel-protobuf"
+          }
+        },
+        {
+          "id": "cpython",
+          "name": "Embedded CPython 3.13.14 license and third-party terms",
+          "url": "https://docs.python.org/release/3.13.14/license.html",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/LICENSE.txt",
+            "sha256": "62bec384df47b0328307db41455ff6ea2559e5546b394ac69148561b21703120",
+            "size_bytes": 33861,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-aiohappyeyeballs-1",
+          "name": "aiohappyeyeballs 2.7.1 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/aiohappyeyeballs-2.7.1.dist-info/licenses/LICENSE",
+            "sha256": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf",
+            "size_bytes": 13936,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-aiohttp-1",
+          "name": "aiohttp 3.14.3 (licenses/LICENSE.txt)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/aiohttp-3.14.3.dist-info/licenses/LICENSE.txt",
+            "sha256": "ea195371abbf66a39eef56600955d1137c2c196dc144ffec46b6ea530ce70044",
+            "size_bytes": 11514,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-aiohttp-2",
+          "name": "aiohttp 3.14.3 (licenses/vendor/llhttp/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/aiohttp-3.14.3.dist-info/licenses/vendor/llhttp/LICENSE",
+            "sha256": "279012e02a10acfd59a3f2d8f13a497332535d871c2b27c89988985b06a3a438",
+            "size_bytes": 1091,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-aiosignal-1",
+          "name": "aiosignal 1.4.0 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/aiosignal-1.4.0.dist-info/licenses/LICENSE",
+            "sha256": "6fd5243e92dd7f98ec69c7ac377728e74905709ff527a5bf98d6d0263c04f5b6",
+            "size_bytes": 11332,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-attrs-1",
+          "name": "attrs 26.1.0 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/attrs-26.1.0.dist-info/licenses/LICENSE",
+            "sha256": "882115c95dfc2af1eeb6714f8ec6d5cbcabf667caff8729f42420da63f714e9f",
+            "size_bytes": 1109,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-certifi-1",
+          "name": "certifi 2026.7.22 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/certifi-2026.7.22.dist-info/licenses/LICENSE",
+            "sha256": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7",
+            "size_bytes": 989,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-charset-normalizer-1",
+          "name": "charset-normalizer 3.5.1 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/charset_normalizer-3.5.1.dist-info/licenses/LICENSE",
+            "sha256": "18577485d3704f1a479ded8e573c0976cfed315fd2fd17983fa988da4c2f70d1",
+            "size_bytes": 1092,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-colorama-1",
+          "name": "colorama 0.4.6 (licenses/LICENSE.txt)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/colorama-0.4.6.dist-info/licenses/LICENSE.txt",
+            "sha256": "cac35c02686e5d04a5a7140bfb3b36e73aed496656e891102e428886d7930318",
+            "size_bytes": 1491,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-filelock-1",
+          "name": "filelock 4.0.6 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/filelock-4.0.6.dist-info/licenses/LICENSE",
+            "sha256": "608c89d5060ae9921adccf3236695bc654a9946e12323ef6c021dfa04e294d48",
+            "size_bytes": 1088,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-frozenlist-1",
+          "name": "frozenlist 1.8.0 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/frozenlist-1.8.0.dist-info/licenses/LICENSE",
+            "sha256": "6fd5243e92dd7f98ec69c7ac377728e74905709ff527a5bf98d6d0263c04f5b6",
+            "size_bytes": 11332,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-fsspec-1",
+          "name": "fsspec 2026.9.0 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/fsspec-2026.9.0.dist-info/licenses/LICENSE",
+            "sha256": "2dc35496ce53a7307915c008a844aad53e772b49b34cdd00445067691407ec94",
+            "size_bytes": 1513,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-idna-1",
+          "name": "idna 3.20 (licenses/LICENSE.md)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/idna-3.20.dist-info/licenses/LICENSE.md",
+            "sha256": "1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04",
+            "size_bytes": 1541,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-jinja2-1",
+          "name": "jinja2 3.1.6 (licenses/LICENSE.txt)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/jinja2-3.1.6.dist-info/licenses/LICENSE.txt",
+            "sha256": "3b49dcee4105eb37bac10faf1be260408fe85d252b8e9df2e0979fc1e094437b",
+            "size_bytes": 1475,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-markupsafe-1",
+          "name": "markupsafe 3.0.3 (licenses/LICENSE.txt)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/markupsafe-3.0.3.dist-info/licenses/LICENSE.txt",
+            "sha256": "4631ec0db5fd90a547e336817264c6798214338146f8ac94b4a57f96ee8c9ec4",
+            "size_bytes": 1503,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-mpmath-1",
+          "name": "mpmath 1.3.0 (LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/mpmath-1.3.0.dist-info/LICENSE",
+            "sha256": "c26cae81da4508e5e249985777a33821f183223ebb74d7f8cfbf90fe7eef2fb7",
+            "size_bytes": 1537,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-multidict-1",
+          "name": "multidict 6.9.1 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/multidict-6.9.1.dist-info/licenses/LICENSE",
+            "sha256": "2e4be5fc6c4c72a466fcb665d726e049a6891981fe536c4f04b6366749461d23",
+            "size_bytes": 11313,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-networkx-1",
+          "name": "networkx 3.7 (licenses/LICENSE.txt)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/networkx-3.7.dist-info/licenses/LICENSE.txt",
+            "sha256": "6025f323ea29dc2f0ee0abd9523bf910186f55b0e148e6ebf646c55566278e2e",
+            "size_bytes": 1763,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-numpy-1",
+          "name": "numpy 2.5.3 (licenses/LICENSE.txt)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/numpy-2.5.3.dist-info/licenses/LICENSE.txt",
+            "sha256": "a804dff0ead9fadc5293456410bcbfc32bf024be9c4513459663fb7b442d2341",
+            "size_bytes": 45831,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-pillow-1",
+          "name": "pillow 12.3.0 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/pillow-12.3.0.dist-info/licenses/LICENSE",
+            "sha256": "4f7866a74802c6326f81faff59a56546b6aec2b10b91973e0e9308de95e79857",
+            "size_bytes": 78016,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-pip-1",
+          "name": "pip 26.2.1 (licenses/LICENSE.txt)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/pip-26.2.1.dist-info/licenses/LICENSE.txt",
+            "sha256": "634300a669d49aeae65b12c6c48c924c51a4cdf3d1ff086dc3456dc8bcaa2104",
+            "size_bytes": 1093,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-propcache-1",
+          "name": "propcache 0.5.4 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/propcache-0.5.4.dist-info/licenses/LICENSE",
+            "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+            "size_bytes": 11358,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-propcache-2",
+          "name": "propcache 0.5.4 (licenses/NOTICE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/propcache-0.5.4.dist-info/licenses/NOTICE",
+            "sha256": "56d6ac6c8105c0a51304c21db060e361af9a8ea0af9a75c239c28b5d13693838",
+            "size_bytes": 609,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-pyyaml-1",
+          "name": "pyyaml 6.0.3 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/pyyaml-6.0.3.dist-info/licenses/LICENSE",
+            "sha256": "8d3928f9dc4490fd635707cb88eb26bd764102a7282954307d3e5167a577e8a4",
+            "size_bytes": 1101,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-requests-1",
+          "name": "requests 2.34.2 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/requests-2.34.2.dist-info/licenses/LICENSE",
+            "sha256": "09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b",
+            "size_bytes": 10142,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-requests-2",
+          "name": "requests 2.34.2 (licenses/NOTICE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/requests-2.34.2.dist-info/licenses/NOTICE",
+            "sha256": "f5110972dedad2b4e9d314518daf3b7d72d6e02e499acd802181de6f74571dcc",
+            "size_bytes": 38,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-safetensors-1",
+          "name": "safetensors 0.8.0 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/safetensors-0.8.0.dist-info/licenses/LICENSE",
+            "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6",
+            "size_bytes": 11558,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-setuptools-1",
+          "name": "setuptools 84.0.0 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/setuptools-84.0.0.dist-info/licenses/LICENSE",
+            "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741",
+            "size_bytes": 1023,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-sympy-1",
+          "name": "sympy 1.14.0 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/sympy-1.14.0.dist-info/licenses/LICENSE",
+            "sha256": "07a5e9819f727b4986ad2829c7a29a6320d42575f720eb24d71b7fef573a0286",
+            "size_bytes": 7885,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-torch-1",
+          "name": "torch 2.14.0+cu130 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/torch-2.14.0+cu130.dist-info/licenses/LICENSE",
+            "sha256": "0fc92425d130d9c87a5eb7427082e3afdbff6ef169bc678e15abba4c2d37c934",
+            "size_bytes": 3548,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-tqdm-1",
+          "name": "tqdm 4.70.1 (licenses/LICENCE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/tqdm-4.70.1.dist-info/licenses/LICENCE",
+            "sha256": "fcff87c3a47ce8028a8512aa182d4fcf0ad1c90544ee75cf9b343684cac194de",
+            "size_bytes": 1985,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-typing-extensions-1",
+          "name": "typing-extensions 4.16.0 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/typing_extensions-4.16.0.dist-info/licenses/LICENSE",
+            "sha256": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf",
+            "size_bytes": 13936,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-urllib3-1",
+          "name": "urllib3 2.8.0 (licenses/LICENSE.txt)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/urllib3-2.8.0.dist-info/licenses/LICENSE.txt",
+            "sha256": "130e3a64d5fdd5d096a752694634a7d9df284469de86e5732100268041e3d686",
+            "size_bytes": 1093,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-yarl-1",
+          "name": "yarl 1.25.1 (licenses/LICENSE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/yarl-1.25.1.dist-info/licenses/LICENSE",
+            "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+            "size_bytes": 11358,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "portable-yarl-2",
+          "name": "yarl 1.25.1 (licenses/NOTICE)",
+          "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+          "terms_file": {
+            "path": "runtime/comfyui/python_embeded/Lib/site-packages/yarl-1.25.1.dist-info/licenses/NOTICE",
+            "sha256": "56d6ac6c8105c0a51304c21db060e361af9a8ea0af9a75c239c28b5d13693838",
+            "size_bytes": 609,
+            "component_id": "comfyui-portable"
+          }
+        },
+        {
+          "id": "qwen-image",
+          "name": "Qwen Research License Agreement",
+          "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE",
+          "terms_file": {
+            "path": "licenses/comfyui/qwen-image.txt",
+            "sha256": "8dc973f024ff95966bea25866efa443fd16776dcb1001e681e3d467ea572b28d",
+            "size_bytes": 7831,
+            "component_id": "comfyui-terms-qwen-image"
+          }
+        },
+        {
+          "id": "sentencepiece",
+          "name": "SentencePiece Apache-2.0",
+          "url": "https://github.com/google/sentencepiece/blob/e0cce7d37b065b5140349dbe12c6bcf6192fdd78/LICENSE",
+          "terms_file": {
+            "path": "licenses/comfyui/sentencepiece.txt",
+            "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+            "size_bytes": 11358,
+            "component_id": "comfyui-terms-sentencepiece"
+          }
+        }
+      ],
+      "model": null,
+      "service": {
+        "component_id": "comfyui-portable",
+        "executable_component_id": "comfyui-portable",
+        "script": {
+          "path": "runtime/comfyui/ComfyUI/main.py",
+          "sha256": "a25ef1dbc7159b79fbf1e596e2c901322d6248681020e520ea5b7f84f4f2dbec",
+          "size_bytes": 30578,
+          "component_id": "comfyui-portable"
+        },
+        "protocol": "comfyui_loopback_v1",
+        "host": "127.0.0.1",
+        "model_tag": "",
+        "dimensions": 0,
+        "main_file": {
+          "path": "runtime/comfyui/ComfyUI/main.py",
+          "sha256": "a25ef1dbc7159b79fbf1e596e2c901322d6248681020e520ea5b7f84f4f2dbec",
+          "size_bytes": 30578,
+          "component_id": "comfyui-portable"
+        },
+        "node_component_id": "comfyui-gguf-node",
+        "node_files": [
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/.gitignore",
+            "sha256": "7094032e0194e23b5b2755e295303417c4299072b700e244aee0bd4fcd43347f",
+            "size_bytes": 3184,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/LICENSE",
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+            "size_bytes": 11357,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/README.md",
+            "sha256": "db22b62785c762a128bf2207fc33937254e4fe4164bbabaf5e56c99eab0ff07a",
+            "size_bytes": 3225,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/__init__.py",
+            "sha256": "7ba473d8254a2867534565bb0b2ae194f1c55d5c2c00e30b6dbaf76be7d7a6b7",
+            "size_bytes": 300,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/dequant.py",
+            "sha256": "215369438d96c372c09eb8701eec3c3b0348084c96dd3ea83872601ebed42017",
+            "size_bytes": 12338,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/loader.py",
+            "sha256": "8bec7829182d320eac5c3d530985607771e9d2f4e4da140133c20804bc01f9d7",
+            "size_bytes": 22485,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/nodes.py",
+            "sha256": "16be3b08b13de6279fc432addc628320019fcb24963cbc6b52b248de8f06316e",
+            "size_bytes": 13649,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/ops.py",
+            "sha256": "b927e24a7b00c181e9511900fb5afde45464793cf460e1d39a5e736ba093ce64",
+            "size_bytes": 12201,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/pyproject.toml",
+            "sha256": "05df17550e375d558e28f099f8ebf7b833835a97d47bf1a071b49a37a7a5b3fa",
+            "size_bytes": 419,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/requirements.txt",
+            "sha256": "7f044de2d008cd7a4db54c27efc206327517bca4eb3e0f0835cf769b98d9de6c",
+            "size_bytes": 71,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/tools/README.md",
+            "sha256": "bb973b16eb55c6ac09f796839e28359c1825b4dd341ea8be22c7480e30827497",
+            "size_bytes": 3348,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/tools/convert.py",
+            "sha256": "70df458256019dd7d2884f9cf28a1365613c37441a9a061a134d3a183563a1fb",
+            "size_bytes": 14110,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/tools/fix_5d_tensors.py",
+            "sha256": "a9368a0a5695903e48c53ed7f817384a86493347d602daa62a773483396a8d49",
+            "size_bytes": 2786,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/tools/fix_lines_ending.py",
+            "sha256": "67bce5c00f119694835b5feb4931ccb90eba972590aca77206752fcd6e2a397b",
+            "size_bytes": 987,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/tools/lcpp.patch",
+            "sha256": "3f486d5be5a359061daa3ff208acae5afe6233262894b44103843914d7b986fa",
+            "size_bytes": 21278,
+            "component_id": "comfyui-gguf-node"
+          },
+          {
+            "path": "runtime/comfyui/ComfyUI/custom_nodes/ComfyUI-GGUF/tools/read_tensors.py",
+            "sha256": "8edead4f867f3573518b9620157129f086a824c9a941f26adcf52db9b589098a",
+            "size_bytes": 509,
+            "component_id": "comfyui-gguf-node"
+          }
+        ],
+        "bundled_distributions": [
+          {
+            "name": "aiohappyeyeballs",
+            "version": "2.7.1",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/aiohappyeyeballs-2.7.1.dist-info/METADATA",
+              "sha256": "e68d1bf48aec9dcc2767343dedec25e12860085cba180e10bc3d3bdd031602ba",
+              "size_bytes": 5939,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/aiohappyeyeballs-2.7.1.dist-info/RECORD",
+              "sha256": "d10f7eff973d79bb0afc002140cc64402a82cb5e98aa2c9d4b999bb834613952",
+              "size_bytes": 1420,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-aiohappyeyeballs-1"
+            ]
+          },
+          {
+            "name": "aiohttp",
+            "version": "3.14.3",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/aiohttp-3.14.3.dist-info/METADATA",
+              "sha256": "e4d89e3c83a95cb74c235e2a80ea83ef75cdadf3d3a2fbf5ab8cf8eec3309ba9",
+              "size_bytes": 8523,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/aiohttp-3.14.3.dist-info/RECORD",
+              "sha256": "1f2d1661a2e299011016818912b6b4dd162985c01ebfb554fc870b1ddecd4522",
+              "size_bytes": 9232,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [
+              "aiohappyeyeballs>=2.5.0",
+              "aiosignal>=1.4.0",
+              "async-timeout<6.0,>=4.0; python_version < \"3.11\"",
+              "attrs>=17.3.0",
+              "frozenlist>=1.1.1",
+              "multidict<7.0,>=4.5",
+              "propcache>=0.2.0",
+              "typing_extensions>=4.4; python_version < \"3.13\"",
+              "yarl<2.0,>=1.17.0",
+              "aiodns>=3.3.0; (sys_platform != \"android\" and sys_platform != \"ios\") and extra == \"speedups\"",
+              "Brotli>=1.2; (platform_python_implementation == \"CPython\" and sys_platform != \"android\" and sys_platform != \"ios\") and extra == \"speedups\"",
+              "brotlicffi>=1.2; platform_python_implementation != \"CPython\" and extra == \"speedups\"",
+              "backports.zstd; (platform_python_implementation == \"CPython\" and python_version < \"3.14\" and sys_platform != \"android\" and sys_platform != \"ios\") and extra == \"speedups\""
+            ],
+            "dependencies": [
+              "aiohappyeyeballs",
+              "aiosignal",
+              "attrs",
+              "frozenlist",
+              "multidict",
+              "propcache",
+              "yarl"
+            ],
+            "extras": [],
+            "provided_extras": [
+              "speedups"
+            ],
+            "license_ids": [
+              "portable-aiohttp-1",
+              "portable-aiohttp-2"
+            ]
+          },
+          {
+            "name": "aiosignal",
+            "version": "1.4.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/aiosignal-1.4.0.dist-info/METADATA",
+              "sha256": "09247ef1da8bc696728d47130e702e4307f6f7d101d6c485bff9f3a71ce7008d",
+              "size_bytes": 3662,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/aiosignal-1.4.0.dist-info/RECORD",
+              "sha256": "24ee1d16380f3c33ee4a0a726d3dc385efd345ce1303928cc8ba2b955563b526",
+              "size_bytes": 891,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.9",
+            "requires_dist": [
+              "frozenlist>=1.1.0",
+              "typing-extensions>=4.2; python_version < \"3.13\""
+            ],
+            "dependencies": [
+              "frozenlist"
+            ],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-aiosignal-1"
+            ]
+          },
+          {
+            "name": "attrs",
+            "version": "26.1.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/attrs-26.1.0.dist-info/METADATA",
+              "sha256": "4cd40e690f23bf37cbcad34efd6758e062df1df07c86833f7e3ce95bf1fa38cc",
+              "size_bytes": 8754,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/attrs-26.1.0.dist-info/RECORD",
+              "sha256": "c535a55eda85e6bf473adff1a3086a047c7aa4e7e1e9bc574f1c82ca00d80be0",
+              "size_bytes": 3738,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.9",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-attrs-1"
+            ]
+          },
+          {
+            "name": "certifi",
+            "version": "2026.7.22",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/certifi-2026.7.22.dist-info/METADATA",
+              "sha256": "ef5af1638fbb23676ac3c5777dfcfc2cd9c348fe4172ed5ba3d277655b248090",
+              "size_bytes": 2474,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/certifi-2026.7.22.dist-info/RECORD",
+              "sha256": "3ec89dc0e12293b08464026d8524e4d59f87087a9f95fa63a365ce8fccf10659",
+              "size_bytes": 1493,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.7",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-certifi-1"
+            ]
+          },
+          {
+            "name": "charset-normalizer",
+            "version": "3.5.1",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/charset_normalizer-3.5.1.dist-info/METADATA",
+              "sha256": "f00192aad9979ce50bdab2bfd471ad0705aee5a33f4bf6d27c1bd24417c873e5",
+              "size_bytes": 46746,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/charset_normalizer-3.5.1.dist-info/RECORD",
+              "sha256": "38f498bc4f178f45e6efefd39382ad8b09643e45c3d3540679d4b37a81916b65",
+              "size_bytes": 2975,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.7",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [
+              "unicode-backport"
+            ],
+            "license_ids": [
+              "portable-charset-normalizer-1"
+            ]
+          },
+          {
+            "name": "colorama",
+            "version": "0.4.6",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/colorama-0.4.6.dist-info/METADATA",
+              "sha256": "7baed29eb50c3b29bdb33ff84e3177bf1bc05784f7685ecdcaa4471c7dd810cc",
+              "size_bytes": 17158,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/colorama-0.4.6.dist-info/RECORD",
+              "sha256": "9ca2d4a6994740cf4b5496cf4559ab63cdece1576843e1dbac2ae5f0e9a290ca",
+              "size_bytes": 2360,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": "!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,!=3.4.*,!=3.5.*,!=3.6.*,>=2.7",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-colorama-1"
+            ]
+          },
+          {
+            "name": "filelock",
+            "version": "4.0.6",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/filelock-4.0.6.dist-info/METADATA",
+              "sha256": "34462157b6ba5a76a38569493a1bf78e458ac880cb6b4044e6e2e2def35e8dc6",
+              "size_bytes": 2027,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/filelock-4.0.6.dist-info/RECORD",
+              "sha256": "2507c26940b64b96c61988feedc64eab3692efa58f7e36ff817a514586a5e6a3",
+              "size_bytes": 3669,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-filelock-1"
+            ]
+          },
+          {
+            "name": "frozenlist",
+            "version": "1.8.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/frozenlist-1.8.0.dist-info/METADATA",
+              "sha256": "4278aeb3d18f1f8b7e6af5b6771ba9a8f327012a42d64509f9d4087b55f71a94",
+              "size_bytes": 21005,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/frozenlist-1.8.0.dist-info/RECORD",
+              "sha256": "8d3691e89d39abf1b25dfada6956b43c813fa641c20c34d930f47cd32915b347",
+              "size_bytes": 1170,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.9",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-frozenlist-1"
+            ]
+          },
+          {
+            "name": "fsspec",
+            "version": "2026.9.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/fsspec-2026.9.0.dist-info/METADATA",
+              "sha256": "68f5a262767510638e9b1933b1493f2baadc9616fe1e696f62aedd59c8c0a37c",
+              "size_bytes": 10609,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/fsspec-2026.9.0.dist-info/RECORD",
+              "sha256": "b3aa42e8e0149b4d05141e54a55fa957d08b12a496d2a0861a74bd98748e4ed1",
+              "size_bytes": 8645,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [
+              "adlfs; extra == 'abfs'",
+              "adlfs; extra == 'adl'",
+              "pyarrow>=1; extra == 'arrow'",
+              "dask; extra == 'dask'",
+              "distributed; extra == 'dask'",
+              "pre-commit; extra == 'dev'",
+              "ruff>=0.5; extra == 'dev'",
+              "numpydoc; extra == 'doc'",
+              "sphinx; extra == 'doc'",
+              "sphinx-design; extra == 'doc'",
+              "sphinx-rtd-theme; extra == 'doc'",
+              "yarl; extra == 'doc'",
+              "dropbox; extra == 'dropbox'",
+              "dropboxdrivefs; extra == 'dropbox'",
+              "requests; extra == 'dropbox'",
+              "adlfs; extra == 'full'",
+              "aiohttp!=4.0.0a0,!=4.0.0a1; extra == 'full'",
+              "dask; extra == 'full'",
+              "distributed; extra == 'full'",
+              "dropbox; extra == 'full'",
+              "dropboxdrivefs; extra == 'full'",
+              "fusepy; extra == 'full'",
+              "gcsfs>=2026.4.0; extra == 'full'",
+              "libarchive-c; extra == 'full'",
+              "ocifs; extra == 'full'",
+              "panel; extra == 'full'",
+              "paramiko; extra == 'full'",
+              "pyarrow>=1; extra == 'full'",
+              "pygit2; extra == 'full'",
+              "requests; extra == 'full'",
+              "s3fs>=2026.6.0; extra == 'full'",
+              "smbprotocol; extra == 'full'",
+              "tqdm; extra == 'full'",
+              "fusepy; extra == 'fuse'",
+              "gcsfs>=2026.4.0; extra == 'gcs'",
+              "pygit2; extra == 'git'",
+              "requests; extra == 'github'",
+              "gcsfs>=2026.4.0; extra == 'gs'",
+              "panel; extra == 'gui'",
+              "pyarrow>=1; extra == 'hdfs'",
+              "aiohttp!=4.0.0a0,!=4.0.0a1; extra == 'http'",
+              "libarchive-c; extra == 'libarchive'",
+              "ocifs; extra == 'oci'",
+              "s3fs>=2026.6.0; extra == 's3'",
+              "paramiko; extra == 'sftp'",
+              "smbprotocol; extra == 'smb'",
+              "paramiko; extra == 'ssh'",
+              "aiohttp!=4.0.0a0,!=4.0.0a1; extra == 'test'",
+              "numpy; extra == 'test'",
+              "pytest; extra == 'test'",
+              "pytest-asyncio!=0.22.0; extra == 'test'",
+              "pytest-benchmark; extra == 'test'",
+              "pytest-cov; extra == 'test'",
+              "pytest-mock; extra == 'test'",
+              "pytest-recording; extra == 'test'",
+              "pytest-rerunfailures; extra == 'test'",
+              "requests; extra == 'test'",
+              "aiobotocore<3.0.0,>=2.5.4; extra == 'test-downstream'",
+              "dask[dataframe,test]; extra == 'test-downstream'",
+              "moto[server]<5,>4; extra == 'test-downstream'",
+              "pytest-timeout; extra == 'test-downstream'",
+              "xarray; extra == 'test-downstream'",
+              "zarr; extra == 'test-downstream'",
+              "adlfs; extra == 'test-full'",
+              "aiohttp!=4.0.0a0,!=4.0.0a1; extra == 'test-full'",
+              "backports-zstd; (python_version < '3.14') and extra == 'test-full'",
+              "cloudpickle; extra == 'test-full'",
+              "dask; extra == 'test-full'",
+              "distributed; extra == 'test-full'",
+              "dropbox; extra == 'test-full'",
+              "dropboxdrivefs; extra == 'test-full'",
+              "fastparquet; extra == 'test-full'",
+              "fusepy; extra == 'test-full'",
+              "gcsfs>=2026.4.0; extra == 'test-full'",
+              "jinja2; extra == 'test-full'",
+              "kerchunk; extra == 'test-full'",
+              "libarchive-c; extra == 'test-full'",
+              "lz4; extra == 'test-full'",
+              "notebook; extra == 'test-full'",
+              "numpy; extra == 'test-full'",
+              "ocifs; extra == 'test-full'",
+              "pandas<3.0.0; extra == 'test-full'",
+              "panel; extra == 'test-full'",
+              "paramiko; extra == 'test-full'",
+              "pyarrow>=1; extra == 'test-full'",
+              "pyftpdlib; extra == 'test-full'",
+              "pygit2; extra == 'test-full'",
+              "pytest; extra == 'test-full'",
+              "pytest-asyncio!=0.22.0; extra == 'test-full'",
+              "pytest-benchmark; extra == 'test-full'",
+              "pytest-cov; extra == 'test-full'",
+              "pytest-mock; extra == 'test-full'",
+              "pytest-recording; extra == 'test-full'",
+              "pytest-rerunfailures; extra == 'test-full'",
+              "python-snappy; extra == 'test-full'",
+              "requests; extra == 'test-full'",
+              "s3fs>=2026.6.0; extra == 'test-full'",
+              "smbprotocol; extra == 'test-full'",
+              "tqdm; extra == 'test-full'",
+              "urllib3; extra == 'test-full'",
+              "zarr<3.2.0; extra == 'test-full'",
+              "zstandard; (python_version < '3.14') and extra == 'test-full'",
+              "tqdm; extra == 'tqdm'"
+            ],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [
+              "abfs",
+              "adl",
+              "arrow",
+              "dask",
+              "dev",
+              "doc",
+              "dropbox",
+              "entrypoints",
+              "full",
+              "fuse",
+              "gcs",
+              "git",
+              "github",
+              "gs",
+              "gui",
+              "hdfs",
+              "http",
+              "libarchive",
+              "oci",
+              "s3",
+              "sftp",
+              "smb",
+              "ssh",
+              "test",
+              "test-downstream",
+              "test-full",
+              "tqdm"
+            ],
+            "license_ids": [
+              "portable-fsspec-1"
+            ]
+          },
+          {
+            "name": "idna",
+            "version": "3.20",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/idna-3.20.dist-info/METADATA",
+              "sha256": "dbd8c14c1e4ca1e0c9824a6dbc7cbbf78884f38eb52d91148cd3025f671e4b85",
+              "size_bytes": 7207,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/idna-3.20.dist-info/RECORD",
+              "sha256": "49c8482a7aa6024d6089a3f62ffaf221c02277416e54168e5000f04b2a495b8e",
+              "size_bytes": 1969,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.9",
+            "requires_dist": [
+              "ruff >= 0.16.0 ; extra == \"all\"",
+              "mypy >= 1.11.2 ; extra == \"all\"",
+              "ty >= 0.0.37 ; extra == \"all\"",
+              "pytest >= 8.3.2 ; extra == \"all\"",
+              "hypothesis >= 6.141.1 ; extra == \"all\"",
+              "coverage >= 7.10.0 ; extra == \"all\""
+            ],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [
+              "all"
+            ],
+            "license_ids": [
+              "portable-idna-1"
+            ]
+          },
+          {
+            "name": "jinja2",
+            "version": "3.1.6",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/jinja2-3.1.6.dist-info/METADATA",
+              "sha256": "68c5548fb67c4132a13898d9b31ec50c6bea2abdd915d921f214355c3a6499c8",
+              "size_bytes": 2871,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/jinja2-3.1.6.dist-info/RECORD",
+              "sha256": "95c054ff26926b560b78fc13f3130c12d11ba1e089a9243fc7b9c1a2df101748",
+              "size_bytes": 3801,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.7",
+            "requires_dist": [
+              "MarkupSafe>=2.0",
+              "Babel>=2.7 ; extra == \"i18n\""
+            ],
+            "dependencies": [
+              "markupsafe"
+            ],
+            "extras": [],
+            "provided_extras": [
+              "i18n"
+            ],
+            "license_ids": [
+              "portable-jinja2-1"
+            ]
+          },
+          {
+            "name": "markupsafe",
+            "version": "3.0.3",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/markupsafe-3.0.3.dist-info/METADATA",
+              "sha256": "f0ae5dbb09d50fb5f7632c3d53f0220995ef76019e5892e0a545740136a4e3cb",
+              "size_bytes": 2764,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/markupsafe-3.0.3.dist-info/RECORD",
+              "sha256": "b282e9a6e54309c4374daf719904c1ddb5762aefd1b44c83adf52ecd78495e28",
+              "size_bytes": 1294,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.9",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-markupsafe-1"
+            ]
+          },
+          {
+            "name": "mpmath",
+            "version": "1.3.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/mpmath-1.3.0.dist-info/METADATA",
+              "sha256": "44b66ea444b9c0d19ae94815d356bf047ae6b680c19268b5c265687cd6a81406",
+              "size_bytes": 8630,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/mpmath-1.3.0.dist-info/RECORD",
+              "sha256": "ce832956914734ff2ba6be06ac36e14af2d3eae97b5ff7b0dd1ca1cccb4b8d61",
+              "size_bytes": 12868,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": "",
+            "requires_dist": [
+              "pytest (>=4.6) ; extra == 'develop'",
+              "pycodestyle ; extra == 'develop'",
+              "pytest-cov ; extra == 'develop'",
+              "codecov ; extra == 'develop'",
+              "wheel ; extra == 'develop'",
+              "sphinx ; extra == 'docs'",
+              "gmpy2 (>=2.1.0a4) ; (platform_python_implementation != \"PyPy\") and extra == 'gmpy'",
+              "pytest (>=4.6) ; extra == 'tests'"
+            ],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [
+              "develop",
+              "docs",
+              "gmpy",
+              "tests"
+            ],
+            "license_ids": [
+              "portable-mpmath-1"
+            ]
+          },
+          {
+            "name": "multidict",
+            "version": "6.9.1",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/multidict-6.9.1.dist-info/METADATA",
+              "sha256": "2a63ea04eaf3fbf1e14b508dd89eb2c2abc6bc98c7d6468f6868864b3b4fee25",
+              "size_bytes": 5442,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/multidict-6.9.1.dist-info/RECORD",
+              "sha256": "094f40ed1261e4a71bf4672e602cf76acf294e7ce4cf4bec0c13a51f41d58aad",
+              "size_bytes": 1379,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [
+              "typing-extensions>=4.1.0; python_version < \"3.11\""
+            ],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-multidict-1"
+            ]
+          },
+          {
+            "name": "networkx",
+            "version": "3.7",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/networkx-3.7.dist-info/METADATA",
+              "sha256": "ffcf42a343af6ffc54ff9cc4c09cf9638cd73b131370f395abd11b630186c90c",
+              "size_bytes": 6719,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/networkx-3.7.dist-info/RECORD",
+              "sha256": "8f88b4bd9b7e09bff264276aeead8307dff35c1f3007e4d496635c3959778073",
+              "size_bytes": 103196,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": "!=3.14.1,>=3.12",
+            "requires_dist": [
+              "asv>=0.6.5; extra == \"benchmarking\"",
+              "py-rattler<0.22,>=0.21; extra == \"benchmarking\"",
+              "virtualenv; extra == \"benchmarking\"",
+              "numpy>=2.2; extra == \"default\"",
+              "scipy>=1.15; extra == \"default\"",
+              "matplotlib>=3.10; extra == \"default\"",
+              "pandas>=2.3; extra == \"default\"",
+              "pre-commit>=4.1; extra == \"developer\"",
+              "mypy>=1.15; extra == \"developer\"",
+              "sphinx>=8.0; extra == \"doc\"",
+              "pydata-sphinx-theme>=0.16; extra == \"doc\"",
+              "sphinx-gallery>=0.18; extra == \"doc\"",
+              "numpydoc>=1.8.0; extra == \"doc\"",
+              "pillow>=10; extra == \"doc\"",
+              "texext>=0.6.7; extra == \"doc\"",
+              "myst-nb>=1.1; extra == \"doc\"",
+              "intersphinx-registry; extra == \"doc\"",
+              "osmnx>=2.0.0; extra == \"example\"",
+              "momepy>=0.7.2; extra == \"example\"",
+              "contextily>=1.6; extra == \"example\"",
+              "seaborn>=0.13; extra == \"example\"",
+              "cairocffi>=1.7; extra == \"example\"",
+              "igraph>=0.11; extra == \"example\"",
+              "scikit-learn>=1.6; extra == \"example\"",
+              "iplotx>=0.9.0; extra == \"example\"",
+              "hiveplotlib>=0.28; extra == \"example\"",
+              "lxml>=4.6; extra == \"extra\"",
+              "pygraphviz>=2.0; extra == \"extra\"",
+              "pydot>=3.0.1; extra == \"extra\"",
+              "sympy>=1.10; extra == \"extra\"",
+              "build>=0.10; extra == \"release\"",
+              "twine>=4.0; extra == \"release\"",
+              "wheel>=0.40; extra == \"release\"",
+              "changelist==0.5; extra == \"release\"",
+              "pytest>=7.2; extra == \"test\"",
+              "pytest-cov>=4.0; extra == \"test\"",
+              "pytest-xdist>=3.0; extra == \"test\"",
+              "pytest-mpl; extra == \"test-extras\"",
+              "pytest-randomly; extra == \"test-extras\""
+            ],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [
+              "benchmarking",
+              "default",
+              "developer",
+              "doc",
+              "example",
+              "extra",
+              "release",
+              "test",
+              "test-extras"
+            ],
+            "license_ids": [
+              "portable-networkx-1"
+            ]
+          },
+          {
+            "name": "numpy",
+            "version": "2.5.3",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/numpy-2.5.3.dist-info/METADATA",
+              "sha256": "451a9b8028000588e66b0b415587b6aef0bbc51a96d8e8a0cba0dc23acf64f99",
+              "size_bytes": 6635,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/numpy-2.5.3.dist-info/RECORD",
+              "sha256": "daf92ad1c67c5482ea50d2a5226af72fd038710085fd65ae1fe6fd8f01ac09a2",
+              "size_bytes": 113452,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.12",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-numpy-1"
+            ]
+          },
+          {
+            "name": "pillow",
+            "version": "12.3.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/pillow-12.3.0.dist-info/METADATA",
+              "sha256": "2c4378001803cfac65809a50722d46e0da4ce8061e717f103e5d52734bab30f5",
+              "size_bytes": 9273,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/pillow-12.3.0.dist-info/RECORD",
+              "sha256": "587c7d5508d4bc3c9456d3fa1e18a14faa776467dabd7ef49ace58250701caa6",
+              "size_bytes": 14430,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [
+              "furo; extra == \"docs\"",
+              "olefile; extra == \"docs\"",
+              "sphinx>=8.2; extra == \"docs\"",
+              "sphinx-autobuild; extra == \"docs\"",
+              "sphinx-copybutton; extra == \"docs\"",
+              "sphinx-inline-tabs; extra == \"docs\"",
+              "sphinxext-opengraph; extra == \"docs\"",
+              "olefile; extra == \"fpx\"",
+              "olefile; extra == \"mic\"",
+              "arro3-compute; extra == \"test-arrow\"",
+              "arro3-core; extra == \"test-arrow\"",
+              "nanoarrow; extra == \"test-arrow\"",
+              "pyarrow; extra == \"test-arrow\"",
+              "coverage>=7.4.2; extra == \"tests\"",
+              "defusedxml; extra == \"tests\"",
+              "markdown2; extra == \"tests\"",
+              "olefile; extra == \"tests\"",
+              "packaging; extra == \"tests\"",
+              "pytest; extra == \"tests\"",
+              "pytest-cov; extra == \"tests\"",
+              "pytest-timeout; extra == \"tests\"",
+              "pytest-xdist; extra == \"tests\"",
+              "setuptools; extra == \"tests\"",
+              "trove-classifiers>=2024.10.12; extra == \"tests\"",
+              "defusedxml; extra == \"xmp\""
+            ],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [
+              "docs",
+              "fpx",
+              "mic",
+              "test-arrow",
+              "tests",
+              "xmp"
+            ],
+            "license_ids": [
+              "portable-pillow-1"
+            ]
+          },
+          {
+            "name": "pip",
+            "version": "26.2.1",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/pip-26.2.1.dist-info/METADATA",
+              "sha256": "3a561005822841f2c45f442f6c7a7505172c8c376c9fe274d876c8ac912968cb",
+              "size_bytes": 4617,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/pip-26.2.1.dist-info/RECORD",
+              "sha256": "59b557252003411885508214a0a1816040aa734dc1edd76f45fa1a6f4f720553",
+              "size_bytes": 68999,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-pip-1"
+            ]
+          },
+          {
+            "name": "propcache",
+            "version": "0.5.4",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/propcache-0.5.4.dist-info/METADATA",
+              "sha256": "30f8056d018d2771659b9389094ab2fbee28840e8ccf67ba2179effd2f588383",
+              "size_bytes": 25981,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/propcache-0.5.4.dist-info/RECORD",
+              "sha256": "803bff25a5fabd2172e79ab621a43665257990f674a456d09d522d00641f4fb2",
+              "size_bytes": 1554,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-propcache-1",
+              "portable-propcache-2"
+            ]
+          },
+          {
+            "name": "pyyaml",
+            "version": "6.0.3",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/pyyaml-6.0.3.dist-info/METADATA",
+              "sha256": "847a701020334386852b6e07bad1053cb0ce3da9ee1846e7e9d02b24e8bb3f8d",
+              "size_bytes": 2410,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/pyyaml-6.0.3.dist-info/RECORD",
+              "sha256": "b8b9aa7a0c99df10cd2f41f372aa37841c848d520dd67b8d8bb2e6036f4bedc7",
+              "size_bytes": 2875,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.8",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-pyyaml-1"
+            ]
+          },
+          {
+            "name": "requests",
+            "version": "2.34.2",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/requests-2.34.2.dist-info/METADATA",
+              "sha256": "8c384ba3e979480faae2859d3c5e6c1276dd2c3616e322e124d52c8cfc556f27",
+              "size_bytes": 4806,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/requests-2.34.2.dist-info/RECORD",
+              "sha256": "55529a72da843b7df0b6bc9b59035bf184126e476966eb7ebd4a4d9de4b7932c",
+              "size_bytes": 3251,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [
+              "charset_normalizer<4,>=2",
+              "idna<4,>=2.5",
+              "urllib3<3,>=1.26",
+              "certifi>=2023.5.7",
+              "PySocks!=1.5.7,>=1.5.6; extra == \"socks\"",
+              "chardet<8,>=3.0.2; extra == \"use-chardet-on-py3\""
+            ],
+            "dependencies": [
+              "certifi",
+              "charset-normalizer",
+              "idna",
+              "urllib3"
+            ],
+            "extras": [],
+            "provided_extras": [
+              "security",
+              "socks",
+              "use-chardet-on-py3"
+            ],
+            "license_ids": [
+              "portable-requests-1",
+              "portable-requests-2"
+            ]
+          },
+          {
+            "name": "safetensors",
+            "version": "0.8.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/safetensors-0.8.0.dist-info/METADATA",
+              "sha256": "597731d1baf7a94219753fa0a74abd1a8a18562d50d98b2e25d91e11e3224d36",
+              "size_bytes": 4249,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/safetensors-0.8.0.dist-info/RECORD",
+              "sha256": "9e0375222f6a90b57444a0d5dae2f69329ecd0d787886f40381fd39f8c1d32a8",
+              "size_bytes": 1885,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [
+              "safetensors[torch] ; extra == 'all'",
+              "safetensors[numpy] ; extra == 'all'",
+              "safetensors[jax] ; extra == 'all'",
+              "safetensors[paddlepaddle] ; extra == 'all'",
+              "safetensors[convert] ; extra == 'all'",
+              "safetensors[quality] ; extra == 'all'",
+              "safetensors[testing] ; extra == 'all'",
+              "safetensors[torch] ; extra == 'convert'",
+              "huggingface-hub>=1.4 ; extra == 'convert'",
+              "safetensors[all] ; extra == 'dev'",
+              "safetensors[pinned-tf] ; extra == 'dev'",
+              "safetensors[numpy] ; extra == 'jax'",
+              "flax>=0.6.3 ; extra == 'jax'",
+              "jax>=0.3.25 ; extra == 'jax'",
+              "jaxlib>=0.3.25 ; extra == 'jax'",
+              "mlx>=0.0.9 ; extra == 'mlx'",
+              "numpy>=1.24.6 ; extra == 'numpy'",
+              "safetensors[numpy] ; extra == 'paddlepaddle'",
+              "paddlepaddle>=2.4.1 ; extra == 'paddlepaddle'",
+              "safetensors[numpy] ; extra == 'pinned-tf'",
+              "tensorflow==2.18.0 ; extra == 'pinned-tf'",
+              "ruff ; extra == 'quality'",
+              "safetensors[numpy] ; extra == 'tensorflow'",
+              "tensorflow>=2.11.0 ; extra == 'tensorflow'",
+              "safetensors[numpy] ; extra == 'testing'",
+              "h5py>=3.7.0 ; extra == 'testing'",
+              "setuptools-rust>=1.12.0 ; extra == 'testing'",
+              "pytest>=9.0 ; extra == 'testing'",
+              "pytest-benchmark>=5.2 ; extra == 'testing'",
+              "hypothesis>=6.70.2 ; extra == 'testing'",
+              "fsspec>=2024.6.0 ; extra == 'testing'",
+              "s3fs>=2024.6.0 ; extra == 'testing'",
+              "safetensors[numpy] ; extra == 'tf-nightly'",
+              "tf-nightly ; extra == 'tf-nightly'",
+              "safetensors[numpy] ; extra == 'torch'",
+              "torch>=2.4 ; extra == 'torch'"
+            ],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [
+              "all",
+              "convert",
+              "dev",
+              "jax",
+              "mlx",
+              "numpy",
+              "paddlepaddle",
+              "pinned-tf",
+              "quality",
+              "tensorflow",
+              "testing",
+              "tf-nightly",
+              "torch"
+            ],
+            "license_ids": [
+              "portable-safetensors-1"
+            ]
+          },
+          {
+            "name": "sentencepiece",
+            "version": "0.2.2",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/sentencepiece-0.2.2.dist-info/METADATA",
+              "sha256": "eb1173d40630c7d15aba70e145e6d378ba9137ec1634e74b2f4e4ccd0dc5ffc7",
+              "size_bytes": 34480,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/sentencepiece-0.2.2.dist-info/RECORD",
+              "sha256": "548aab99fbb09dfa6c1a2064295ec1d04d98af4a6749c13b4b320858ff56448a",
+              "size_bytes": 1977,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.9",
+            "requires_dist": [
+              "numpy; extra == \"numpy\"",
+              "protobuf; extra == \"protobuf\"",
+              "pytest; extra == \"test\"",
+              "numpy; extra == \"test\"",
+              "protobuf; extra == \"test\""
+            ],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [
+              "numpy",
+              "protobuf",
+              "test"
+            ],
+            "license_ids": [
+              "sentencepiece"
+            ]
+          },
+          {
+            "name": "setuptools",
+            "version": "84.0.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/setuptools-84.0.0.dist-info/METADATA",
+              "sha256": "3ef2975718dd31cabdd5829455e9b868ca14dbf79ed8fed2de0af4e87347006e",
+              "size_bytes": 6581,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/setuptools-84.0.0.dist-info/RECORD",
+              "sha256": "4ad4b8aefffc5b82dbed8a2b188957fdf132ebfd0ffe241209b36fd6cf889003",
+              "size_bytes": 48879,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [
+              "pytest!=8.1.*,>=6; extra == \"test\"",
+              "virtualenv>=13.0.0; extra == \"test\"",
+              "wheel>=0.44.0; extra == \"test\"",
+              "pip>=19.1; extra == \"test\"",
+              "packaging>=24.2; extra == \"test\"",
+              "jaraco.envs>=2.2; extra == \"test\"",
+              "pytest-xdist>=3; extra == \"test\"",
+              "jaraco.path>=3.7.2; extra == \"test\"",
+              "build[virtualenv]>=1.0.3; extra == \"test\"",
+              "filelock>=3.4.0; extra == \"test\"",
+              "ini2toml[lite]>=0.14; extra == \"test\"",
+              "tomli-w>=1.0.0; extra == \"test\"",
+              "pytest-timeout; extra == \"test\"",
+              "pytest-perf; sys_platform != \"cygwin\" and extra == \"test\"",
+              "jaraco.develop>=7.21; (python_version >= \"3.9\" and sys_platform != \"cygwin\") and extra == \"test\"",
+              "pytest-home>=0.5; extra == \"test\"",
+              "pytest-subprocess; extra == \"test\"",
+              "pyproject-hooks!=1.1; extra == \"test\"",
+              "jaraco.test>=5.5; extra == \"test\"",
+              "sphinx>=3.5; extra == \"doc\"",
+              "jaraco.packaging>=9.3; extra == \"doc\"",
+              "rst.linker>=1.9; extra == \"doc\"",
+              "furo; extra == \"doc\"",
+              "sphinx-lint; extra == \"doc\"",
+              "jaraco.tidelift>=1.4; extra == \"doc\"",
+              "pygments-github-lexers==0.0.5; extra == \"doc\"",
+              "sphinx-favicon; extra == \"doc\"",
+              "sphinx-inline-tabs; extra == \"doc\"",
+              "sphinx-reredirects; extra == \"doc\"",
+              "sphinxcontrib-towncrier; extra == \"doc\"",
+              "sphinx-notfound-page<2,>=1; extra == \"doc\"",
+              "pyproject-hooks!=1.1; extra == \"doc\"",
+              "towncrier<24.7; extra == \"doc\"",
+              "packaging>=24.2; extra == \"core\"",
+              "more_itertools>=8.8; extra == \"core\"",
+              "jaraco.text>=3.7; extra == \"core\"",
+              "importlib_metadata>=6; python_version < \"3.10\" and extra == \"core\"",
+              "tomli>=2.0.1; python_version < \"3.11\" and extra == \"core\"",
+              "wheel>=0.43.0; extra == \"core\"",
+              "jaraco.functools>=4; extra == \"core\"",
+              "more_itertools; extra == \"core\"",
+              "pytest-checkdocs>=2.14; extra == \"check\"",
+              "pytest-ruff>=0.2.1; sys_platform != \"cygwin\" and extra == \"check\"",
+              "ruff>=0.13.0; sys_platform != \"cygwin\" and extra == \"check\"",
+              "pytest-cov; extra == \"cover\"",
+              "pytest-enabler>=3.4; extra == \"enabler\"",
+              "pytest-mypy>=1.0.1; platform_python_implementation != \"PyPy\" and extra == \"type\"",
+              "mypy==1.18.*; extra == \"type\"",
+              "importlib_metadata>=7.0.2; python_version < \"3.10\" and extra == \"type\"",
+              "jaraco.develop>=7.21; sys_platform != \"cygwin\" and extra == \"type\""
+            ],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [
+              "certs",
+              "check",
+              "core",
+              "cover",
+              "doc",
+              "enabler",
+              "ssl",
+              "test",
+              "type"
+            ],
+            "license_ids": [
+              "portable-setuptools-1"
+            ]
+          },
+          {
+            "name": "sympy",
+            "version": "1.14.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/sympy-1.14.0.dist-info/METADATA",
+              "sha256": "b756c2fbfd5be05ac5bdb0ebca61f55618f30f633ed92d88a5687429313a7595",
+              "size_bytes": 12816,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/sympy-1.14.0.dist-info/RECORD",
+              "sha256": "28b1a957083bc902d3cea6c20b73800ea40d0c878bf36d5278c3248f62f35639",
+              "size_bytes": 245773,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.9",
+            "requires_dist": [
+              "mpmath<1.4,>=1.1.0",
+              "pytest>=7.1.0; extra == \"dev\"",
+              "hypothesis>=6.70.0; extra == \"dev\""
+            ],
+            "dependencies": [
+              "mpmath"
+            ],
+            "extras": [],
+            "provided_extras": [
+              "dev"
+            ],
+            "license_ids": [
+              "portable-sympy-1"
+            ]
+          },
+          {
+            "name": "torch",
+            "version": "2.14.0+cu130",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/torch-2.14.0+cu130.dist-info/METADATA",
+              "sha256": "15c0ebb4c9fc0c06bb6bd9e94dfed831dd843206442340525dd0fd70757027a9",
+              "size_bytes": 37982,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/torch-2.14.0+cu130.dist-info/RECORD",
+              "sha256": "0ecdd6bb863105def563fdc153590023bb422300071cc6a1a6a562aee057f7c8",
+              "size_bytes": 1473975,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [
+              "filelock",
+              "typing-extensions>=4.10.0",
+              "setuptools>=77.0.3",
+              "sympy>=1.13.3",
+              "networkx>=2.5.1",
+              "jinja2",
+              "fsspec>=0.8.5",
+              "optree>=0.13.0; extra == \"optree\"",
+              "opt-einsum>=3.3; extra == \"opt-einsum\"",
+              "pyyaml; extra == \"pyyaml\""
+            ],
+            "dependencies": [
+              "filelock",
+              "fsspec",
+              "jinja2",
+              "networkx",
+              "setuptools",
+              "sympy",
+              "typing-extensions"
+            ],
+            "extras": [],
+            "provided_extras": [
+              "opt-einsum",
+              "optree",
+              "pyyaml"
+            ],
+            "license_ids": [
+              "portable-torch-1"
+            ]
+          },
+          {
+            "name": "tqdm",
+            "version": "4.70.1",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/tqdm-4.70.1.dist-info/METADATA",
+              "sha256": "a5da70b966afea3a759716041bad7187f2ece02c22348cf9e7c0a512bbf15f57",
+              "size_bytes": 57366,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/tqdm-4.70.1.dist-info/RECORD",
+              "sha256": "58474139981c1ff323e0b6efff3e87fccc3e459e7c7931bfb9055a8b0cbfd141",
+              "size_bytes": 4731,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.8",
+            "requires_dist": [
+              "colorama; platform_system == \"Windows\"",
+              "requests; extra == \"discord\"",
+              "envwrap; extra == \"discord\"",
+              "slack-sdk; extra == \"slack\"",
+              "envwrap; extra == \"slack\"",
+              "requests; extra == \"telegram\"",
+              "envwrap; extra == \"telegram\"",
+              "ipywidgets>=6; extra == \"notebook\""
+            ],
+            "dependencies": [
+              "colorama"
+            ],
+            "extras": [],
+            "provided_extras": [
+              "discord",
+              "notebook",
+              "slack",
+              "telegram"
+            ],
+            "license_ids": [
+              "portable-tqdm-1"
+            ]
+          },
+          {
+            "name": "typing-extensions",
+            "version": "4.16.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/typing_extensions-4.16.0.dist-info/METADATA",
+              "sha256": "b05084ca1d50879865178d9fff9fabeab61bdfb1f361bfbde95421ffc8f9be46",
+              "size_bytes": 3310,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/typing_extensions-4.16.0.dist-info/RECORD",
+              "sha256": "ed569a905de5b1986ce0f26469be45a9149d7624548ea16e4e273f674305e670",
+              "size_bytes": 786,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.9",
+            "requires_dist": [],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-typing-extensions-1"
+            ]
+          },
+          {
+            "name": "urllib3",
+            "version": "2.8.0",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/urllib3-2.8.0.dist-info/METADATA",
+              "sha256": "10898c620e8007c030e07fa5622b68358a43010025dfbd78a1cb797699de2bb4",
+              "size_bytes": 7389,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/urllib3-2.8.0.dist-info/RECORD",
+              "sha256": "3e318a93e65a28aec77ac7fc6a54f5f294e27fbf7c6456b3ed88b889647947fb",
+              "size_bytes": 5712,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [
+              "brotli>=1.2.0; (platform_python_implementation == 'CPython') and extra == 'brotli'",
+              "brotlicffi>=1.2.0.0; (platform_python_implementation != 'CPython') and extra == 'brotli'",
+              "h2<5,>=4; extra == 'h2'",
+              "pysocks!=1.5.7,<2.0,>=1.5.6; extra == 'socks'",
+              "backports-zstd>=1.0.0; (python_version < '3.14') and extra == 'zstd'"
+            ],
+            "dependencies": [],
+            "extras": [],
+            "provided_extras": [
+              "brotli",
+              "h2",
+              "socks",
+              "zstd"
+            ],
+            "license_ids": [
+              "portable-urllib3-1"
+            ]
+          },
+          {
+            "name": "yarl",
+            "version": "1.25.1",
+            "component_id": "comfyui-portable",
+            "metadata_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/yarl-1.25.1.dist-info/METADATA",
+              "sha256": "a6e8eb9810e93ee04f3159904ccec9d0780f4a9ed5181a59859b47d1b1e7afeb",
+              "size_bytes": 115008,
+              "component_id": "comfyui-portable"
+            },
+            "record_file": {
+              "path": "runtime/comfyui/python_embeded/Lib/site-packages/yarl-1.25.1.dist-info/RECORD",
+              "sha256": "e6a85c2e59844a79dd9a4ca951aad527487a2aac584f282b2b09ac9ad4f03f12",
+              "size_bytes": 1930,
+              "component_id": "comfyui-portable"
+            },
+            "requires_python": ">=3.10",
+            "requires_dist": [
+              "idna>=2.0",
+              "multidict>=4.0",
+              "propcache>=0.2.1"
+            ],
+            "dependencies": [
+              "idna",
+              "multidict",
+              "propcache"
+            ],
+            "extras": [],
+            "provided_extras": [],
+            "license_ids": [
+              "portable-yarl-1",
+              "portable-yarl-2"
+            ]
+          }
+        ],
+        "imports": [
+          "PIL",
+          "aiohttp",
+          "gguf",
+          "google.protobuf",
+          "numpy",
+          "safetensors",
+          "sentencepiece",
+          "torch"
+        ],
+        "node_requirements": [
+          "gguf>=0.13.0",
+          "sentencepiece",
+          "protobuf"
+        ]
+      }
+    }
+  ]
+}
