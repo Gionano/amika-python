@@ -1,0 +1,1459 @@
+"""Native setup with worker-owned persistence and independent feature drafts."""
+
+from copy import deepcopy
+import os
+import time
+
+from PySide6.QtCore import QTimer, Signal, Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QLabel, QLineEdit,
+                              QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+                              QWizard, QWizardPage)
+
+from amika.audio.wasapi_player import WasapiPcmPlayer
+from amika.avatar.renderer_selection import renderer_selection as admit_renderer
+from amika.conversation.proactive import ProactiveConversation
+from amika.settings.service import SettingsService
+from amika.settings.schema import SettingsError, endpoint, empty_settings
+from amika.setup.progress import SetupProgress
+from amika.ui.avatar_playback import AvatarPlaybackRelay
+from amika.ui.settings_window import (SettingsWindow, safe_settings_error, settings_runtime,
+                                      provider_test_text, TEST_SLOTS)
+
+LABELS = {
+    "id": {"title": "Penyiapan Amika — prototipe", "language": "Bahasa", "avatar": "Avatar",
+           "chat": "Penyedia obrolan", "choose": "Pilih model Witch…", "save": "Simpan penyiapan",
+           "inspect": "Uji avatar", "note": "Prototipe ini menyimpan bahasa, avatar, dan penyedia obrolan. Suara, penglihatan, Memori, dan Foto / PAP masih dalam migrasi.",
+           "summary": "Penyiapan tersimpan. Buka chat teks atau uji avatar. Suara dan fitur percakapan lanjutan masih dimigrasikan.",
+           "key": "Kunci API (kosongkan untuk mempertahankan)", "model": "Model obrolan", "url": "Alamat penyedia",
+           "renderer": "Perender avatar", "legacy": "Perender kompatibilitas", "native": "Native Core",
+           "dll": "Core DLL", "hash": "SHA256 Core yang ditinjau", "shaders": "Folder shader resmi",
+           "bank": "Folder bank animasi (opsional)", "profile": "Profil avatar",
+           "witch": "Witch", "body": "Tampilan tubuh", "full": "Penuh", "half": "Setengah",
+           "wings": "Tampilkan sayap jika didukung model", "folder": "Pilih folder…",
+           "saving": "Menyimpan pilihan perender dan memeriksa avatar…",
+           "renderer_loading": "Membaca pilihan perender tersimpan…",
+           "renderer_failed": "Pilihan perender tidak dapat dibaca atau disimpan. Pertahankan berkas tersimpan dan pilih ulang secara eksplisit."},
+    "en": {"title": "Amika Setup — prototype", "language": "Language", "avatar": "Avatar",
+           "chat": "Chat provider", "choose": "Choose Witch model…", "save": "Save setup",
+           "inspect": "Test avatar", "note": "This prototype saves language, avatar, and chat provider settings. Voice, vision, Memory, and Photo / PAP are still being migrated.",
+           "summary": "Setup is saved. Open text chat or test the avatar. Voice and advanced conversation features are still being migrated.",
+           "key": "API key (leave empty to keep)", "model": "Chat model", "url": "Provider address",
+           "renderer": "Avatar renderer", "legacy": "Compatibility renderer", "native": "Native Core",
+           "dll": "Core DLL", "hash": "Reviewed Core SHA256", "shaders": "Official shader folder",
+           "bank": "Animation bank folder (optional)", "profile": "Avatar profile",
+           "witch": "Witch", "body": "Body framing", "full": "Full", "half": "Half",
+           "wings": "Show wings when supported by the model", "folder": "Choose folder…",
+           "saving": "Saving the renderer selection and checking the avatar…",
+           "renderer_loading": "Reading the saved renderer selection…",
+           "renderer_failed": "Renderer preferences could not be read or saved. Preserve the saved file and explicitly select again."},
+}
+
+
+class _Page(QWizardPage):
+    def __init__(self, title, save):
+        super().__init__()
+        self.setTitle(title)
+        self.save = save
+
+    def validatePage(self):
+        try:
+            if self.save() is False:
+                return False
+        except (ValueError, RuntimeError) as error:
+            if isinstance(error, SettingsError) and error.code == "CONFLICT":
+                selected = QMessageBox.warning(self, "Amika", "Settings changed. Reload the saved form before retrying.",
+                                               QMessageBox.StandardButton.Reset | QMessageBox.StandardButton.Cancel)
+                if selected == QMessageBox.StandardButton.Reset:
+                    self.wizard().reload_settings()
+                return False
+            # Validated service exceptions are value-free; never display raw provider payloads.
+            QMessageBox.warning(self, "Amika", str(error))
+            return False
+        return True
+
+
+class SetupWindow(QWizard):
+    provider_test_finished = Signal(int, object)
+
+    def __init__(self, paths, *, renderer_selection=None,
+                 preferences_factory=None, filetask_factory=None, avatar_runtime_factory=None,
+                 player_factory=WasapiPcmPlayer, relay_factory=AvatarPlaybackRelay,
+                 runtime_factory=None, settings_window_factory=SettingsWindow,
+                 engine_window_factory=None):
+        super().__init__()
+        self.paths = paths
+        self.settings = SettingsService(paths)
+        self.progress = SetupProgress(paths)
+        # References are inert. All state, DPAPI and filesystem work belongs to
+        # settings_runtime; an untouched setup window has no provider request.
+        self.state = {"schemaVersion": 1, "language": "id", "avatarPath": "", "completedSteps": []}
+        self.settings_runtime = (runtime_factory or settings_runtime)(paths)
+        self._settings_window_factory = settings_window_factory
+        self.settings_window = None
+        self._settings_owners = []
+        self._engine_window_factory = engine_window_factory
+        self.engine_window = None
+        self._engine_owners = []
+        self._engine_buttons = []
+        self._settings_pending = None
+        self._settings_ready = False
+        self._settings_applying = False
+        self._settings_save_done = {}
+        self._step_revisions = dict.fromkeys(('language', 'chat'), 0)
+        self._step_dirty = dict.fromkeys(('language', 'chat'), False)
+        self._step_versions = dict.fromkeys(('language', 'chat'), 0)
+        self._chat_profile_id = 'setup-chat'
+        self._chat_profile = {}
+        self._chat_slot = {}
+        self._explicit_renderer = renderer_selection is not None
+        self._avatar_snapshot = None
+        self._avatar_expected = None
+        self._avatar_pair_ready = False
+        self._avatar_applying = False
+        self._avatar_dirty = renderer_selection is not None
+        self._avatar_requests = {}
+        self._avatar_import_revision = 0
+        self._avatar_initial_pending = True
+        self._avatar_refresh_pending = False
+        self._avatar_test_pending = False
+        self.language = self.state["language"]
+        self.labels = LABELS[self.language]
+        self.setWindowTitle(self.labels["title"])
+        self.setMinimumSize(620, 470)
+        self.avatar_window = None
+        self.chat_window = None
+        self._chat_owners = []
+        self.avatar_session = None
+        self.test_worker = None
+        self.test_future = None
+        self.test_generation = 0
+        self._closing = False
+        self._renderer_dirty = renderer_selection is not None
+        self._renderer_read_pending = True
+        self._renderer_read_failed = False
+        self._bank_revision = 0
+        self._applying_renderer = False
+        self._renderer_revision = 0
+        self._saved_renderer = None
+        self._avatar_save = None
+        self._avatar_save_done = None
+        self._avatar_save_task = None
+        self._resume_avatar_pending = False
+        self._resume_avatar_request = None
+        self._resume_avatar_task = None
+        self._resume_navigation_revision = 0
+        self._avatar_filetask_factory = filetask_factory
+        self._playback_proxy = None
+        self.playback_player = player_factory(self)
+        self.conversation_policy = ProactiveConversation()
+        self.playback_relay = relay_factory(self.playback_player, parent=self)
+        self.playback_relay.failed.connect(self._playback_failed)
+        self._avatar_save_timer = QTimer(self)
+        self._avatar_save_timer.setInterval(15)
+        self._avatar_save_timer.timeout.connect(self._poll_avatar_save)
+        self._resume_avatar_timer = QTimer(self)
+        self._resume_avatar_timer.setInterval(15)
+        self._resume_avatar_timer.timeout.connect(self._poll_resume_avatar)
+        self.provider_test_finished.connect(self._show_provider_test)
+        self.document = empty_settings()
+        self.draft_version = self.document["version"]
+
+        language_page = _Page(self.labels["language"], self._save_language)
+        self._language_page = language_page
+        layout = QVBoxLayout(language_page)
+        note = QLabel(self.labels["note"])
+        note.setWordWrap(True)
+        self._language_note = note
+        layout.addWidget(note)
+        self.language_choice = QComboBox()
+        self.language_choice.addItem("Bahasa Indonesia", "id")
+        self.language_choice.addItem("English", "en")
+        self.language_choice.setCurrentIndex(0 if self.language == "id" else 1)
+        layout.addWidget(self.language_choice)
+        layout.addStretch()
+        self.addPage(language_page)
+
+        avatar_page = _Page(self.labels["avatar"], self._save_avatar)
+        avatar_layout = QVBoxLayout(avatar_page)
+        avatar_scroll = QScrollArea()
+        avatar_scroll.setWidgetResizable(True)
+        avatar_fields = QWidget()
+        form = QFormLayout(avatar_fields)
+        avatar_scroll.setWidget(avatar_fields)
+        avatar_layout.addWidget(avatar_scroll)
+        self.avatar_path = QLineEdit(self.state["avatarPath"])
+        self.avatar_path.textChanged.connect(self._invalidate_avatar_test)
+        form.addRow(self.labels["avatar"], self.avatar_path)
+        choose = QPushButton(self.labels["choose"])
+        self._avatar_choose_button = choose
+        choose.clicked.connect(self._choose_avatar)
+        form.addRow(choose)
+        self.avatar_source = QLineEdit()
+        self.avatar_source.setReadOnly(True)
+        self.avatar_candidates = QComboBox()
+        self.avatar_folder_button = QPushButton('Import folder…')
+        self.avatar_zip_button = QPushButton('Import ZIP…')
+        self.avatar_import_button = QPushButton('Import selected model')
+        self.avatar_reload_button = QPushButton('Reload saved avatar')
+        self.avatar_recover_button = QPushButton('Retry avatar recovery')
+        self.avatar_import_note = QLabel('Import checks assets. Test avatar rendering separately.')
+        self.avatar_import_note.setWordWrap(True)
+        for widget in (self.avatar_source, self.avatar_folder_button, self.avatar_zip_button,
+                       self.avatar_candidates, self.avatar_import_button, self.avatar_reload_button,
+                       self.avatar_recover_button, self.avatar_import_note):
+            form.addRow(widget)
+        self.avatar_folder_button.clicked.connect(lambda: self._choose_avatar_import('folder'))
+        self.avatar_zip_button.clicked.connect(lambda: self._choose_avatar_import('zip'))
+        self.avatar_import_button.clicked.connect(self._import_avatar_candidate)
+        self.avatar_reload_button.clicked.connect(self._reload_avatar_settings)
+        self.avatar_recover_button.clicked.connect(self._recover_avatar_settings)
+        self.avatar_candidates.currentIndexChanged.connect(self._avatar_buttons)
+        self._build_renderer_form(form)
+        self._avatar_page = avatar_page
+        self._avatar_page_id = self.addPage(avatar_page)
+
+        chat_page = _Page(self.labels["chat"], self._save_chat)
+        form = QFormLayout(chat_page)
+        self._chat_page = chat_page
+        self._chat_form = form
+        profile = {}
+        slot = self.document["slots"].get("llm") or {}
+        self.adapter = QComboBox()
+        self.adapter.addItem("OpenAI compatible", "openaiCompatible")
+        self.adapter.addItem("Anthropic", "anthropicNative")
+        self.adapter.setCurrentIndex(1 if profile.get("adapter") == "anthropicNative" else 0)
+        self.base_url = QLineEdit(profile.get("baseUrl", "https://api.openai.com/v1"))
+        self.chat_model = QLineEdit(slot.get("model", ""))
+        self.api_key = QLineEdit()
+        self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("Adapter", self.adapter)
+        form.addRow(self.labels["url"], self.base_url)
+        form.addRow(self.labels["model"], self.chat_model)
+        form.addRow(self.labels["key"], self.api_key)
+        self.chat_profile_id = QLineEdit('setup-chat')
+        self.delete_chat_key = QCheckBox('Delete saved credential')
+        form.addRow('Profile ID', self.chat_profile_id)
+        form.addRow(self.delete_chat_key)
+        self.test_button = QPushButton("Uji koneksi" if self.language == "id" else "Test connection")
+        self.test_status = QLabel("")
+        self.test_status.setWordWrap(True)
+        self.test_button.clicked.connect(self._test_provider)
+        self.base_url.textChanged.connect(self._invalidate_provider_test)
+        self.chat_model.textChanged.connect(self._invalidate_provider_test)
+        self.api_key.textChanged.connect(self._invalidate_provider_test)
+        self.adapter.currentIndexChanged.connect(self._invalidate_provider_test)
+        self.chat_profile_id.textChanged.connect(self._invalidate_provider_test)
+        self.delete_chat_key.toggled.connect(self._invalidate_provider_test)
+        form.addRow(self.test_button)
+        form.addRow(self.test_status)
+        self._chat_page_id = self.addPage(chat_page)
+
+        from .settings_forms import SettingsForms
+        self.optional_forms = SettingsForms(self, language=self.language)
+        self._optional_page_ids = {}
+        self._optional_actions = {}
+        for step in ('voice', 'hearing', 'vision', 'pap', 'memory', 'privacy'):
+            optional = _Page(step, lambda current=step: self._save_optional(current))
+            self._optional_page_ids[step] = self.addPage(optional)
+            optional_layout = QVBoxLayout(optional)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(self.optional_forms.form(step))
+            optional_layout.addWidget(scroll)
+            if step in ('pap', 'memory'):
+                engines = QPushButton('Manage local engines…')
+                engines.clicked.connect(self.open_engines)
+                optional_layout.addWidget(engines)
+                self._engine_buttons.append(engines)
+            self.optional_forms.form(step).changed.connect(
+                lambda revision, current=step: self._optional_draft_changed(current))
+            save = QPushButton('Save this form')
+            discard = QPushButton('Discard this draft')
+            reload = QPushButton('Reload this form')
+            skip = QPushButton('Skip this feature')
+            test = QPushButton('Test selected provider')
+            slots = QComboBox()
+            for slot in TEST_SLOTS[step]:
+                slots.addItem(slot, slot)
+            for button in (save, discard, reload, skip, test):
+                optional_layout.addWidget(button)
+            optional_layout.addWidget(slots)
+            save.clicked.connect(lambda checked=False, current=step: self._save_optional(current, advance=False))
+            discard.clicked.connect(lambda checked=False, current=step: self._discard_optional(current))
+            reload.clicked.connect(lambda checked=False, current=step: self.reload_settings(current))
+            skip.clicked.connect(lambda checked=False, current=step: self._save_optional(current, skip=True))
+            test.clicked.connect(lambda checked=False, current=step: self._test_optional(current))
+            skip.setVisible(step != 'privacy')
+            test.setVisible(bool(TEST_SLOTS[step]))
+            slots.setVisible(bool(TEST_SLOTS[step]))
+            self._optional_actions[step] = {'save': save, 'discard': discard, 'reload': reload,
+                                            'skip': skip, 'test': test, 'slots': slots}
+            self._step_versions[step] = 0
+
+        summary = _Page('Amika', self._save_start)
+        summary.setTitle("Amika")
+        layout = QVBoxLayout(summary)
+        label = QLabel(self.labels["summary"])
+        label.setWordWrap(True)
+        self._summary_label = label
+        layout.addWidget(label)
+        self.chat_button = QPushButton("Buka chat teks" if self.language == "id" else "Open text chat")
+        self.chat_button.clicked.connect(self._open_chat)
+        layout.addWidget(self.chat_button)
+        self.settings_button = QPushButton('Settings')
+        self.settings_button.clicked.connect(self._open_settings)
+        layout.addWidget(self.settings_button)
+        self.inspect_button = QPushButton(self.labels["inspect"])
+        self.inspect_button.clicked.connect(self._test_avatar)
+        self.inspect_button.setEnabled(not self._renderer_read_pending)
+        layout.addWidget(self.inspect_button)
+        self.avatar_status = QLabel("")
+        self.avatar_status.setWordWrap(True)
+        layout.addWidget(self.avatar_status)
+        layout.addStretch()
+        self._summary_page_id = self.addPage(summary)
+        self.settings_status = QLabel('Loading saved settings…')
+        self.settings_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.settings_status.setWordWrap(True)
+        self.settings_status.setMaximumWidth(230)
+        self._settings_side = side = QWidget(self)
+        side_layout = QVBoxLayout(side)
+        side_layout.addWidget(self.settings_status)
+        self.retry_settings_button = QPushButton('Retry cleanup')
+        self.retry_settings_button.clicked.connect(self._retry_settings_cleanup)
+        side_layout.addWidget(self.retry_settings_button)
+        side_layout.addStretch()
+        self.setSideWidget(side)
+        self.setButtonText(QWizard.WizardButton.FinishButton, self.labels["save"])
+        self.finished.connect(self._close_avatar)
+        self.currentIdChanged.connect(self._resume_navigation_changed)
+        self.language_choice.currentIndexChanged.connect(self._invalidate_resume_avatar_check)
+        self.language_choice.currentIndexChanged.connect(self._language_draft_changed)
+        self.adapter.currentIndexChanged.connect(self._invalidate_resume_avatar_check)
+        for field in (self.base_url, self.chat_model, self.api_key):
+            field.textChanged.connect(self._invalidate_resume_avatar_check)
+        self._resume_completed = set()
+        self.setStartId(0)
+        # Compatibility owners supplied by older fixtures are inert. Production
+        # model/renderer reads and writes use only the paired avatar runtime.
+        self.renderer_preferences = preferences_factory(paths.root, self) if preferences_factory else None
+        if renderer_selection is not None:
+            self._saved_renderer = admit_renderer(renderer_selection)
+            self._apply_renderer(self._saved_renderer)
+        if avatar_runtime_factory is None:
+            from amika.avatar.settings_runtime import AvatarSettingsRuntime
+            avatar_runtime_factory = AvatarSettingsRuntime
+        self.avatar_settings_runtime = avatar_runtime_factory(self, root=paths.root)
+        self.avatar_runtime = self.avatar_settings_runtime
+        self.avatar_settings_runtime.event.connect(self._avatar_settings_event)
+        self.renderer_status.setText(self.labels['renderer_loading'])
+        self._settings_timer = QTimer(self)
+        self._settings_timer.setInterval(15)
+        self._settings_timer.timeout.connect(self._poll_settings)
+        self._settings_timer.start()
+        self._translate_settings()
+        self._submit_settings('load', None, initial=True)
+
+    def _build_renderer_form(self, form):
+        self._renderer_form = form
+        self._renderer_chooser_buttons = {}
+        self.renderer_choice = QComboBox()
+        self.renderer_choice.addItem(self.labels["legacy"], "legacy")
+        self.renderer_choice.addItem(self.labels["native"], "native-core")
+        form.addRow(self.labels["renderer"], self.renderer_choice)
+        self.core_dll = QLineEdit()
+        self.core_sha256 = QLineEdit()
+        self.shader_directory = QLineEdit()
+        self.bank_directory = QLineEdit()
+        self.avatar_profile = QComboBox()
+        self.avatar_profile.addItem(self.labels["witch"], "witch")
+        self.body_mode = QComboBox()
+        self.body_mode.addItem(self.labels["full"], "full")
+        self.body_mode.addItem(self.labels["half"], "half")
+        self.show_wings = QCheckBox(self.labels["wings"])
+        self.show_wings.setChecked(True)
+        self._native_fields = [self.core_dll, self.core_sha256, self.shader_directory,
+                               self.bank_directory, self.avatar_profile, self.body_mode,
+                               self.show_wings]
+        for label, field in (("dll", self.core_dll), ("hash", self.core_sha256),
+                             ("shaders", self.shader_directory), ("bank", self.bank_directory),
+                             ("profile", self.avatar_profile), ("body", self.body_mode)):
+            form.addRow(self.labels[label], field)
+            if field is self.core_dll:
+                button = QPushButton(self.labels["choose"])
+                button.clicked.connect(self._choose_core)
+            elif field in (self.shader_directory, self.bank_directory):
+                button = QPushButton(self.labels["folder"])
+                button.clicked.connect(lambda _checked=False, target=field: self._choose_renderer_folder(target))
+            else:
+                continue
+            self._native_fields.append(button)
+            self._renderer_chooser_buttons[button] = 'choose' if field is self.core_dll else 'folder'
+            form.addRow(button)
+        form.addRow(self.show_wings)
+        self.renderer_status = QLabel("")
+        self.renderer_status.setWordWrap(True)
+        form.addRow(self.renderer_status)
+        self.renderer_choice.currentIndexChanged.connect(self._renderer_changed)
+        self.renderer_choice.activated.connect(self._renderer_changed)
+        for field in (self.core_dll, self.core_sha256, self.shader_directory, self.bank_directory):
+            field.textChanged.connect(self._renderer_changed)
+        self.avatar_profile.currentIndexChanged.connect(self._renderer_changed)
+        self.body_mode.currentIndexChanged.connect(self._renderer_changed)
+        self.show_wings.toggled.connect(self._renderer_changed)
+        self._enable_renderer_fields()
+
+    def _enable_renderer_fields(self):
+        enabled = self.renderer_choice.currentData() == "native-core"
+        for field in self._native_fields:
+            field.setEnabled(enabled)
+            self._renderer_form.setRowVisible(field, enabled)
+
+    def _choose_core(self):
+        selected, _ = QFileDialog.getOpenFileName(self, self.labels["dll"], "", "Core DLL (*.dll)")
+        if selected:
+            self.core_dll.setText(selected)
+
+    def _choose_renderer_folder(self, field):
+        selected = QFileDialog.getExistingDirectory(self, self.labels["folder"])
+        if selected:
+            # Choosing again explicitly refreshes the manifest even for the same folder.
+            if field is self.bank_directory:
+                self._bank_revision += 1
+                self._saved_renderer = None
+                self._renderer_changed()
+            field.setText(selected)
+
+    def _renderer_changed(self, *_):
+        self._enable_renderer_fields()
+        if self._applying_renderer or self._avatar_applying or self._closing:
+            return
+        self._avatar_dirty = True
+        self._renderer_dirty = True
+        self._avatar_save_done = None
+        if self.renderer_preferences is not None:
+            self.renderer_preferences.cancel()
+        self.renderer_status.clear()
+        self._invalidate_avatar_test()
+
+    def _apply_renderer(self, selection):
+        self._applying_renderer = True
+        try:
+            self.renderer_choice.setCurrentIndex(1 if selection["backend"] == "native-core" else 0)
+            if selection["backend"] == "native-core":
+                self.core_dll.setText(selection["core_dll"])
+                self.core_sha256.setText(selection["core_sha256"])
+                self.shader_directory.setText(selection["shader_dir"])
+                self.bank_directory.setText(selection["bank_directory"] or "")
+                self.avatar_profile.setCurrentIndex(0)
+                self.body_mode.setCurrentIndex(1 if selection["framing"]["body_mode"] == "half" else 0)
+                self.show_wings.setChecked(selection["framing"]["show_wings"])
+            self._enable_renderer_fields()
+        finally:
+            self._applying_renderer = False
+
+    def _renderer_draft(self):
+        if self.renderer_choice.currentData() == "legacy":
+            return admit_renderer()
+        bank_directory = self.bank_directory.text().strip() or None
+        bank = None
+        if (self._saved_renderer is not None and self._saved_renderer["backend"] == "native-core"
+                and self._saved_renderer["bank_directory"] == bank_directory):
+            bank = self._saved_renderer["bank"]
+        return admit_renderer({"backend": "native-core", "core_dll": self.core_dll.text().strip(),
+            "core_sha256": self.core_sha256.text().strip(), "shader_dir": self.shader_directory.text().strip(),
+            "bank_directory": bank_directory, "bank": bank,
+            "framing": {"profile": self.avatar_profile.currentData(),
+                        "show_wings": self.show_wings.isChecked(), "body_mode": self.body_mode.currentData()}})
+
+    def _avatar_buttons(self, *_):
+        runtime = getattr(self, 'avatar_settings_runtime', None)
+        idle = (runtime is not None and not runtime.busy and not self._closing
+                and self._settings_ready and self._settings_pending is None and self.test_future is None)
+        for button in (self.avatar_folder_button, self.avatar_zip_button,
+                       self.avatar_reload_button, self.avatar_recover_button):
+            button.setEnabled(idle)
+        self.avatar_recover_button.setEnabled(runtime is not None and not self._closing and self._settings_ready
+            and self._settings_pending is None and self.test_future is None
+            and not getattr(runtime, 'work_pending', runtime.busy))
+        self.avatar_import_button.setEnabled(idle and bool(self.avatar_candidates.currentData()))
+        self.inspect_button.setEnabled(idle and self._avatar_pair_ready
+                                       and not self._renderer_read_failed
+                                       and not getattr(self, '_avatar_test_pending', False))
+
+    def _submit_avatar_settings(self, operation, *, initial=False, replace=False, purpose=None, **payload):
+        if (self._closing or self._settings_pending is not None or not self._settings_ready
+                or self.test_future is not None
+                or operation != 'recover' and self.avatar_settings_runtime.busy
+                or operation == 'recover' and getattr(self.avatar_settings_runtime, 'work_pending',
+                                                      self.avatar_settings_runtime.busy)):
+            return False
+        request = dict(operation=operation, initial=initial, replace=replace, purpose=purpose,
+                       revision=self._renderer_revision, bank_revision=self._bank_revision,
+                       path=payload.get('model_path', self.avatar_path.text().strip()), page=self.currentId(),
+                       navigation=self._resume_navigation_revision,
+                       baseline=self._avatar_snapshot['revision'] if self._avatar_snapshot else None,
+                       import_revision=self._avatar_import_revision, payload=deepcopy(payload))
+        try:
+            request_id = self.avatar_settings_runtime.submit(operation, **payload)
+        except Exception:
+            self.renderer_status.setText('Avatar work could not start. Retry recovery.' if self.language == 'en'
+                                         else 'Pekerjaan avatar belum dimulai. Coba pemulihan lagi.')
+            return False
+        self._avatar_requests[request_id] = request
+        if operation == 'save':
+            self._avatar_save = request
+        if operation in ('load', 'recover'):
+            self._renderer_read_pending = True
+        self._avatar_buttons()
+        self._settings_buttons()
+        return request_id
+
+    def _start_avatar_settings_load(self):
+        if self._avatar_initial_pending and self._settings_ready and self._settings_pending is None:
+            if self._submit_avatar_settings('load', initial=True):
+                self._avatar_initial_pending = False
+
+    def _start_avatar_refresh(self):
+        if self._avatar_refresh_pending and self._avatar_pair_ready:
+            if self._submit_avatar_settings('load', purpose='refresh'):
+                self._avatar_refresh_pending = False
+
+    def _reload_avatar_settings(self):
+        return self._submit_avatar_settings('load', replace=True)
+
+    def _recover_avatar_settings(self):
+        return self._submit_avatar_settings('recover')
+
+    def _choose_avatar_import(self, kind):
+        if kind == 'folder':
+            source = QFileDialog.getExistingDirectory(self, 'Select avatar folder' if self.language == 'en'
+                                                       else 'Pilih folder avatar')
+        else:
+            source, _ = QFileDialog.getOpenFileName(self, 'Select avatar ZIP' if self.language == 'en'
+                                                    else 'Pilih ZIP avatar', '', 'ZIP (*.zip)')
+        if source:
+            self._discover_avatar_source(source)
+
+    def _discover_avatar_source(self, source):
+        self._avatar_import_revision += 1
+        self.avatar_source.setText(source)
+        self.avatar_candidates.clear()
+        return self._submit_avatar_settings('discover', source=source)
+
+    def _import_avatar_candidate(self):
+        candidate = self.avatar_candidates.currentData()
+        if not candidate:
+            return False
+        return self._submit_avatar_settings('import', source=self.avatar_source.text(), candidate=candidate)
+
+    def _accept_avatar_snapshot(self, value, request=None):
+        if (type(value) is not dict or set(value) != {'avatar_path', 'renderer', 'revision', 'progress'}
+                or not isinstance(value['avatar_path'], str) or len(value['avatar_path']) > 4096
+                or '\0' in value['avatar_path'] or not isinstance(value['revision'], str)
+                or len(value['revision']) != 64 or any(c not in '0123456789abcdef' for c in value['revision'])
+                or type(value['progress']) is not dict or value['progress'].get('avatarPath') != value['avatar_path']):
+            raise ValueError('Invalid paired avatar snapshot.')
+        selected = admit_renderer(value['renderer'])
+        if (request and self._avatar_snapshot is not None
+                and request['baseline'] != self._avatar_snapshot['revision']
+                and value['revision'] != self._avatar_snapshot['revision']):
+            return False
+        first = not self._avatar_pair_ready
+        current = request is not None and request['revision'] == self._renderer_revision
+        replace = bool(request and request['replace'] and current)
+        self._avatar_snapshot = deepcopy(value)
+        self._avatar_pair_ready = True
+        self._renderer_read_pending = self._renderer_read_failed = False
+        if first or not self._avatar_dirty or replace:
+            self._avatar_expected = value['revision']
+        load_draft = (not self._avatar_dirty or replace
+                      or first and not self.avatar_path.text() and self._explicit_renderer)
+        if load_draft and not self._closing:
+            self._avatar_applying = True
+            try:
+                self.avatar_path.setText(value['avatar_path'])
+                if not (first and self._explicit_renderer):
+                    self._saved_renderer = selected
+                    self._apply_renderer(selected)
+                    self._avatar_dirty = self._renderer_dirty = self._renderer_draft() != selected
+            finally:
+                self._avatar_applying = False
+        self.state['avatarPath'] = value['avatar_path']
+        done = set(self.state.get('completedSteps', ()))
+        if 'avatar' in value['progress'].get('completedSteps', ()):
+            done.add('avatar')
+        else:
+            done.discard('avatar')
+        self.state['completedSteps'] = [step for step in self._setup_steps() if step in done]
+        if (request and request['operation'] == 'save' and current and not self._closing):
+            self._avatar_expected = value['revision']
+            self._avatar_applying = True
+            try:
+                self.avatar_path.setText(value['avatar_path'])
+                self._saved_renderer = selected
+                self._apply_renderer(selected)
+                self._avatar_dirty = self._renderer_dirty = self._renderer_draft() != selected
+            finally:
+                self._avatar_applying = False
+            self._avatar_save_done = self._renderer_revision
+            QTimer.singleShot(0, lambda pending=request: self._advance_avatar_save(pending))
+        if first and not self._closing:
+            self._resume_avatar_pending = ('avatar' in done and not self._explicit_renderer
+                                           and not self._avatar_dirty)
+            self._start_resume_avatar_check()
+        return True
+
+    def _avatar_settings_event(self, event):
+        if type(event) is not dict:
+            return
+        request_id = event.get('request_id')
+        request = self._avatar_requests.get(request_id)
+        if request is None or event.get('operation') != request['operation']:
+            return
+        status, operation = event.get('status'), request['operation']
+        if status != 'ok':
+            if operation == 'validate' and request['purpose'] == 'preview':
+                self._avatar_test_pending = False
+                if not self._closing:
+                    self.avatar_status.setText('Avatar assets could not be admitted. Retry recovery or select a valid model.'
+                        if self.language == 'en' else 'Aset avatar tidak dapat diterima. Coba pemulihan atau pilih model yang valid.')
+            if operation in ('load', 'recover'):
+                self._renderer_read_pending = False
+                self._renderer_read_failed = True
+            if not self._closing:
+                code = event.get('code')
+                text = ('Avatar settings changed. Reload this draft before saving.' if code == 'CONFLICT' else
+                        'Avatar save is pending. Wait for reconciliation before retrying.' if
+                        operation == 'save' and getattr(self.avatar_settings_runtime, 'pending_save', None) == request_id else
+                        'Avatar work could not finish. Preserve the draft and retry recovery.')
+                self.renderer_status.setText(text if self.language == 'en' else
+                    'Pengaturan avatar belum selesai. Pertahankan perubahan dan coba pemulihan atau muat ulang.')
+            if getattr(self.avatar_settings_runtime, 'pending_save', None) != request_id:
+                self._avatar_requests.pop(request_id, None)
+                if operation == 'save':
+                    self._avatar_save = None
+            self._avatar_buttons()
+            self._settings_buttons()
+            return
+        self._avatar_requests.pop(request_id, None)
+        value = event.get('value')
+        try:
+            if operation in ('load', 'recover', 'save'):
+                self._accept_avatar_snapshot(value, request)
+                if operation == 'save':
+                    self._avatar_save = None
+                if not self._closing:
+                    if (self._renderer_dirty and value['renderer']['backend'] == 'native-core'
+                            and value['renderer']['framing']['profile'] != 'witch'):
+                        self.renderer_status.setText('The Witch profile is selected in this draft. Save it before starting.'
+                            if self.language == 'en' else 'Profil Witch dipilih dalam perubahan ini. Simpan sebelum memulai.')
+                    else:
+                        self.renderer_status.setText('Avatar selection is saved. Rendering is tested separately.'
+                            if self.language == 'en' else 'Pilihan avatar tersimpan. Perenderan diuji secara terpisah.')
+            elif (not self._closing and (operation == 'validate'
+                  or request['import_revision'] == self._avatar_import_revision)):
+                if operation == 'discover':
+                    candidates = value['candidates']
+                    if (value.get('source') != request['payload']['source'] or not isinstance(candidates, (list, tuple))
+                            or not candidates or len(candidates) > 64 or any(not isinstance(item, str) for item in candidates)):
+                        raise ValueError()
+                    self.avatar_candidates.clear()
+                    self.avatar_candidates.addItem('Select a model' if self.language == 'en' else 'Pilih model', None)
+                    for candidate in candidates:
+                        self.avatar_candidates.addItem(candidate, candidate)
+                    self.renderer_status.setText('Select a model explicitly before importing.' if self.language == 'en'
+                                                 else 'Pilih model secara eksplisit sebelum mengimpor.')
+                elif (operation == 'import' and request['revision'] == self._renderer_revision
+                      and request['baseline'] == self._avatar_snapshot['revision']):
+                    if not isinstance(value.get('model_path'), str) or not os.path.isabs(value['model_path']):
+                        raise ValueError()
+                    self.avatar_path.setText(value['model_path'])
+                    self.renderer_status.setText('Imported assets checked. Save the draft and test rendering separately.'
+                        if self.language == 'en' else 'Aset impor diperiksa. Simpan perubahan dan uji perenderan secara terpisah.')
+                elif operation == 'validate' and request['purpose'] == 'resume':
+                    self._finish_resume_avatar(request, value)
+                elif operation == 'validate' and request['purpose'] == 'preview':
+                    self._load_validated_avatar(request, value)
+        except (ValueError, KeyError, TypeError):
+            if operation == 'validate' and request['purpose'] == 'preview':
+                self._avatar_test_pending = False
+            if not self._closing:
+                self.renderer_status.setText('Avatar result could not be admitted. Retry recovery.' if self.language == 'en'
+                                             else 'Hasil avatar tidak dapat diterima. Coba pemulihan lagi.')
+        self._avatar_buttons()
+        self._settings_buttons()
+        self._start_avatar_refresh()
+
+    def _avatar_editor_saved(self, snapshot):
+        # Hash revisions cannot order an editor's delayed notification. Read
+        # the current durable pair after all admitted work has retired.
+        if not self._closing:
+            self._avatar_refresh_pending = True
+            self._start_avatar_refresh()
+
+    def _avatar_path_draft(self):
+        value = self.avatar_path.text().strip()
+        if not value or '\0' in value:
+            raise ValueError('Choose an accessible local model and its assets.')
+        return os.path.abspath(value)
+
+    def _avatar_request_current(self, request):
+        try:
+            return (request['revision'] == self._renderer_revision
+                    and request['bank_revision'] == self._bank_revision
+                    and request['path'] == self._avatar_path_draft())
+        except ValueError:
+            return False
+
+    def _advance_avatar_save(self, request):
+        if (not self._closing and request['page'] == self.currentId() == self._avatar_page_id
+                and request['navigation'] == self._resume_navigation_revision
+                and self._avatar_save_done == self._renderer_revision == request['revision']):
+            self.next()
+
+    def _start_resume_avatar_check(self):
+        if (not self._resume_avatar_pending or self._closing or self._avatar_dirty
+                or not self._avatar_pair_ready or not self._settings_ready):
+            return
+        try:
+            request_id = self._submit_avatar_settings('validate', purpose='resume',
+                model_path=self._avatar_path_draft(), renderer=self._renderer_draft())
+        except ValueError:
+            return
+        if request_id:
+            self._resume_avatar_pending = False
+
+    def _finish_resume_avatar(self, request, value):
+        initial_entry = (request['page'] == -1 and self.currentId() == self._avatar_page_id
+                         and self._resume_navigation_revision == request['navigation'] + 1)
+        if (not self._avatar_request_current(request)
+                or value.get('model_path') != request['path']
+                or request['navigation'] != self._resume_navigation_revision and not initial_entry):
+            return
+        done = self._resume_completed | {'avatar'}
+        target = next((i for i, step in enumerate(self._setup_steps()) if step not in done), self._summary_page_id)
+        self.setStartId(target)
+        if self.currentId() == self._avatar_page_id and (request['page'] == self._avatar_page_id or initial_entry):
+            self.restart()
+
+    def _poll_avatar_save(self):
+        self.avatar_settings_runtime.tick()
+
+    def _poll_resume_avatar(self):
+        self.avatar_settings_runtime.tick()
+
+    def _resume_navigation_changed(self, _page):
+        self._resume_navigation_revision += 1
+        if (self.test_future is not None and self.currentId() != self._provider_request['page']):
+            self._fence_provider_test()
+        self._settings_buttons()
+
+    def _invalidate_resume_avatar_check(self, *_):
+        if self._avatar_applying:
+            return
+        self._resume_avatar_pending = False
+        self._resume_avatar_request = None
+
+    @staticmethod
+    def _setup_steps():
+        return ('language', 'avatar', 'chat', 'voice', 'hearing', 'vision', 'pap', 'memory', 'privacy', 'start')
+
+    def _language_draft_changed(self, *_):
+        if self._settings_applying:
+            return
+        self._step_revisions['language'] += 1
+        self._step_dirty['language'] = True
+        self.language = self.language_choice.currentData()
+        self.labels = LABELS[self.language]
+        self._translate_settings()
+
+    def _translate_settings(self):
+        english = self.language == 'en'
+        self.setWindowTitle('Amika Setup' if english else 'Penyiapan Amika')
+        self._language_page.setTitle(self.labels['language'])
+        self._avatar_page.setTitle(self.labels['avatar'])
+        self._chat_page.setTitle(self.labels['chat'])
+        self._language_note.setText('Save each step to resume later. Optional features can be skipped and edited in Settings.'
+            if english else 'Simpan setiap langkah untuk melanjutkan nanti. Fitur opsional dapat dilewati dan diatur di Pengaturan.')
+        self._summary_label.setText('Saved settings are used when chat starts. Test providers explicitly before using them.'
+            if english else 'Pengaturan tersimpan digunakan saat chat dimulai. Uji penyedia secara eksplisit sebelum menggunakannya.')
+        self.chat_button.setText('Start chat' if english else 'Mulai chat')
+        self.settings_button.setText('Settings' if english else 'Pengaturan')
+        self.inspect_button.setText(self.labels['inspect'])
+        self.test_button.setText('Test connection' if english else 'Uji koneksi')
+        self.delete_chat_key.setText('Delete saved credential' if english else 'Hapus kredensial tersimpan')
+        self.retry_settings_button.setText('Retry cleanup' if english else 'Coba pembersihan lagi')
+        for button in self._engine_buttons:
+            button.setText('Manage local engines…' if english else 'Kelola mesin lokal…')
+        for button, texts in ((self.avatar_folder_button, ('Import folder…', 'Impor folder…')),
+                              (self.avatar_zip_button, ('Import ZIP…', 'Impor ZIP…')),
+                              (self.avatar_import_button, ('Import selected model', 'Impor model terpilih')),
+                              (self.avatar_reload_button, ('Reload saved avatar', 'Muat ulang avatar tersimpan')),
+                              (self.avatar_recover_button, ('Retry avatar recovery', 'Coba pemulihan avatar'))):
+            button.setText(texts[0 if english else 1])
+        self.avatar_import_note.setText('Import checks assets. Test avatar rendering separately.' if english
+                                       else 'Impor memeriksa aset. Uji perenderan avatar secara terpisah.')
+        self._avatar_choose_button.setText(self.labels['choose'])
+        for field, key in ((self.avatar_path, 'avatar'), (self.renderer_choice, 'renderer'),
+                           (self.core_dll, 'dll'), (self.core_sha256, 'hash'),
+                           (self.shader_directory, 'shaders'), (self.bank_directory, 'bank'),
+                           (self.avatar_profile, 'profile'), (self.body_mode, 'body')):
+            label = self._renderer_form.labelForField(field)
+            if label is not None:
+                label.setText(self.labels[key])
+        for choice, keys in ((self.renderer_choice, ('legacy', 'native')),
+                             (self.avatar_profile, ('witch',)), (self.body_mode, ('full', 'half'))):
+            for index, key in enumerate(keys):
+                choice.setItemText(index, self.labels[key])
+        self.show_wings.setText(self.labels['wings'])
+        for button, key in self._renderer_chooser_buttons.items():
+            button.setText(self.labels[key])
+        for field, english_label, indonesian_label in ((self.adapter, 'Adapter', 'Adaptor'),
+                                                      (self.chat_profile_id, 'Profile ID', 'ID profil')):
+            label = self._chat_form.labelForField(field)
+            if label is not None:
+                label.setText(english_label if english else indonesian_label)
+        for field, key in ((self.base_url, 'url'), (self.chat_model, 'model'), (self.api_key, 'key')):
+            label = self._chat_form.labelForField(field)
+            if label is not None:
+                label.setText(self.labels[key])
+        titles = {'voice': ('Voice', 'Suara'), 'hearing': ('Hearing', 'Pendengaran'),
+                  'vision': ('Vision', 'Penglihatan'), 'pap': ('Photos / PAP', 'Foto / PAP'),
+                  'memory': ('Memory', 'Memori'), 'privacy': ('Privacy', 'Privasi')}
+        for step, actions in self._optional_actions.items():
+            self.page(self._optional_page_ids[step]).setTitle(titles[step][0 if english else 1])
+            for name, texts in {'save': ('Save this form', 'Simpan formulir ini'),
+                               'discard': ('Discard this draft', 'Buang perubahan formulir ini'),
+                               'reload': ('Reload this form', 'Muat ulang formulir ini'),
+                               'skip': ('Skip this feature', 'Lewati fitur ini'),
+                               'test': ('Test selected provider', 'Uji penyedia terpilih')}.items():
+                actions[name].setText(texts[0 if english else 1])
+            from .settings_forms import SLOT_LABELS
+            for index in range(actions['slots'].count()):
+                slot = actions['slots'].itemData(index)
+                actions['slots'].setItemText(index, SLOT_LABELS[slot][0 if english else 1])
+        translate = getattr(self.optional_forms, 'set_language', None)
+        if translate is not None:
+            translate(self.language)
+        self.setButtonText(QWizard.WizardButton.FinishButton, 'Save setup' if english else 'Simpan penyiapan')
+        self.setButtonText(QWizard.WizardButton.NextButton, 'Next' if english else 'Berikutnya')
+        self.setButtonText(QWizard.WizardButton.BackButton, 'Back' if english else 'Kembali')
+        self.setButtonText(QWizard.WizardButton.CancelButton, 'Close' if english else 'Tutup')
+
+    def _settings_buttons(self):
+        if not hasattr(self, '_optional_actions'):
+            return
+        active = (self._settings_ready and self._settings_pending is None and self.test_future is None
+                  and not self._closing and not getattr(self.settings_runtime, 'halted', False)
+                  and not getattr(getattr(self, 'avatar_settings_runtime', None), 'busy', False))
+        for name in (QWizard.WizardButton.NextButton, QWizard.WizardButton.BackButton,
+                     QWizard.WizardButton.FinishButton):
+            self.button(name).setEnabled(active)
+        for step, actions in self._optional_actions.items():
+            for name in ('save', 'discard', 'skip', 'test'):
+                actions[name].setEnabled(active)
+            actions['reload'].setEnabled(self._settings_pending is None and not self._closing)
+        self.test_button.setEnabled(active and self.test_future is None)
+        self.chat_button.setEnabled(active)
+        self.settings_button.setEnabled(active)
+        self.retry_settings_button.setEnabled(self._settings_pending is None and not self._closing)
+        self._avatar_buttons()
+
+    def _step_revision(self, step):
+        if step in self._optional_page_ids:
+            return self.optional_forms.form(step).revision
+        return self._step_revisions.get(step, 0)
+
+    def _submit_settings(self, operation, payload, *, step=None, initial=False, advance=False):
+        if (self._closing or self._settings_pending is not None
+                or getattr(self.avatar_settings_runtime, 'busy', False)):
+            return False
+        try:
+            future = self.settings_runtime.submit(operation, payload)
+        except Exception as error:
+            self.settings_status.setText(safe_settings_error(error, self.language))
+            return False
+        self._settings_pending = {'future': future, 'operation': operation, 'step': step,
+                                  'revision': self._step_revision(step), 'initial': initial,
+                                  'advance': advance, 'page': self.currentId(),
+                                  'navigation': self._resume_navigation_revision}
+        self._settings_buttons()
+        return True
+
+    def _load_chat_form(self, document):
+        slot = document['slots'].get('llm') or {}
+        identifier = slot.get('profile', 'setup-chat')
+        profile = document['profiles'].get(identifier) or {}
+        self._chat_profile_id, self._chat_profile, self._chat_slot = identifier, deepcopy(profile), deepcopy(slot)
+        self.chat_profile_id.setText(identifier)
+        self.adapter.setCurrentIndex(1 if profile.get('adapter') == 'anthropicNative' else 0)
+        self.base_url.setText(profile.get('baseUrl', 'https://api.openai.com/v1'))
+        self.chat_model.setText(slot.get('model', ''))
+        self.api_key.clear()
+        self.delete_chat_key.setChecked(False)
+        self._step_dirty['chat'] = False
+        self._step_versions['chat'] = document['version']
+
+    def _accept_settings(self, value, request):
+        document, state = value['document'], value['progress']
+        if not isinstance(document, dict) or type(document.get('version')) is not int:
+            raise SettingsError()
+        if document['version'] < self.draft_version:
+            return
+        if not self._settings_ready:
+            request['initial'] = True
+        self.document, self.state = deepcopy(document), deepcopy(state)
+        if self._avatar_snapshot is not None:
+            self.state['avatarPath'] = self._avatar_snapshot['avatar_path']
+        self.draft_version = document['version']
+        self._settings_ready = True
+        chat_refresh = self._apply_settings_to_chats(document)
+        step = request.get('step')
+        current = self._step_revision(step) == request['revision']
+        self._settings_applying = True
+        try:
+            for required in ('language', 'chat'):
+                should_load = (request['initial'] and not self._step_dirty[required]
+                               or required == step and current
+                               or required != step and not self._step_dirty[required])
+                if not should_load:
+                    continue
+                if required == 'language':
+                    language = document.get('ui', {}).get('language', 'id')
+                    self.language_choice.setCurrentIndex(1 if language == 'en' else 0)
+                    self.language, self.labels = language, LABELS[language]
+                    self._step_dirty[required] = False
+                    self._step_versions[required] = document['version']
+                else:
+                    self._load_chat_form(document)
+            for name in self._optional_page_ids:
+                form = self.optional_forms.form(name)
+                if not form.dirty or name == step and current:
+                    form.load(document)
+                    self._step_versions[name] = document['version']
+            self._step_versions['start'] = document['version']
+        finally:
+            self._settings_applying = False
+        self._translate_settings()
+        if request['initial']:
+            remaining = set(value.get('remaining', self._setup_steps()))
+            done = set(self._setup_steps()) - remaining
+            self._resume_avatar_pending = (self._avatar_pair_ready and not self._avatar_dirty
+                and 'avatar' in self._avatar_snapshot['progress'].get('completedSteps', ())
+                and not self._explicit_renderer)
+            done.discard('avatar')
+            self._resume_completed = done
+            target = next((index for index, name in enumerate(self._setup_steps()) if name not in done),
+                          self._summary_page_id)
+            initial_entry = (request['page'] == -1 and self.currentId() == 0
+                             and self._resume_navigation_revision == request['navigation'] + 1)
+            if request['navigation'] == self._resume_navigation_revision or initial_entry:
+                self.setStartId(target)
+                if self.currentId() >= 0:
+                    self.restart()
+            if not self._renderer_read_pending and not self._renderer_read_failed:
+                self._start_resume_avatar_check()
+        if request['operation'] == 'save' and current:
+            request['accepted_revision'] = self._step_revision(step)
+            self._settings_save_done[step] = request['accepted_revision']
+            if request['advance']:
+                QTimer.singleShot(0, lambda pending=request: self._advance_settings(pending))
+        if chat_refresh:
+            self.settings_status.setText('Settings are saved.' if self.language == 'en' else 'Pengaturan tersimpan.')
+        else:
+            self.settings_status.setText('Settings are saved. Existing chat cleanup needs retry.' if self.language == 'en'
+                                        else 'Pengaturan tersimpan. Pembersihan chat yang terbuka perlu dicoba lagi.')
+        self._start_avatar_settings_load()
+
+    def _apply_settings_to_chats(self, document):
+        """Committed snapshots enter every chat's normal cancellation/cleanup gate."""
+        clean = True
+        for owner in tuple(self._chat_owners):
+            try:
+                owner.apply_settings(deepcopy(document))
+            except Exception:
+                # Keep the chat reachable; one failure cannot withhold privacy
+                # revocation from another owner sharing its vision session.
+                clean = False
+        return clean
+
+    def _poll_settings(self):
+        request = self._settings_pending
+        if request is not None and request['future'].done():
+            self._settings_pending = None
+            try:
+                value = request['future'].result()
+                if not self._closing:
+                    self._accept_settings(value, request)
+                    if request['operation'] == 'retry_cleanup':
+                        self.settings_status.setText('Cleanup completed. Drafts were preserved.'
+                            if self.language == 'en' else 'Pembersihan selesai. Perubahan formulir dipertahankan.')
+            except BaseException as error:
+                if not self._closing:
+                    self.settings_status.setText(safe_settings_error(error, self.language))
+        if self.test_future is not None and self.test_future.done():
+            future, self.test_future = self.test_future, None
+            try:
+                value = future.result()
+            except BaseException as error:
+                value = {'available': False, 'code': getattr(error, 'code', 'FAILED')}
+            request = self._provider_request
+            if (request['revision'] == self._step_revision(request['step'])
+                    and request['page'] == self.currentId()):
+                self._show_provider_test(self._provider_request_generation, value)
+        self._settings_buttons()
+        self.avatar_settings_runtime.tick()
+        self._start_avatar_settings_load()
+        self._start_avatar_refresh()
+        self._start_resume_avatar_check()
+
+    def _advance_settings(self, request):
+        if (self._closing or request['page'] != self.currentId()
+                or request['navigation'] != self._resume_navigation_revision
+                or request.get('accepted_revision', request['revision']) != self._step_revision(request['step'])):
+            return
+        if request['page'] < 0 or self._setup_steps()[request['page']] != request['step']:
+            return
+        if request['step'] == 'start':
+            self.button(QWizard.WizardButton.FinishButton).click()
+        else:
+            self.next()
+
+    def _save_settings_step(self, step, values, *, advance=True):
+        if (not self._settings_ready or self._settings_pending is not None or self._closing
+                or self.test_future is not None or getattr(self.settings_runtime, 'halted', False)
+                or self.avatar_settings_runtime.busy):
+            return False
+        revision = self._step_revision(step)
+        if advance and self._settings_save_done.get(step) == revision:
+            self._settings_save_done.pop(step)
+            return True
+        self.settings_status.setText('Saving this step…' if self.language == 'en' else 'Menyimpan langkah ini…')
+        payload = {'step': step, 'values': deepcopy(values),
+                   'expected_version': self._step_versions[step], 'complete': True}
+        self._submit_settings('save', payload, step=step, advance=advance)
+        return False
+
+    def _save_language(self):
+        return self._save_settings_step('language', {'ui': {'language': self.language_choice.currentData()}})
+
+    def _save_optional(self, step, *, advance=True, skip=False):
+        form = self.optional_forms.form(step)
+        try:
+            values = form.skip_values() if skip else form.values()
+        except Exception as error:
+            self.settings_status.setText(safe_settings_error(error, self.language))
+            return False
+        return self._save_settings_step(step, values, advance=advance)
+
+    def _discard_optional(self, step):
+        if self._settings_pending is not None or not self._settings_ready:
+            return False
+        self.optional_forms.reload_selected(step, self.document)
+        self._step_versions[step] = self.document['version']
+        self.settings_status.setText('Draft discarded.' if self.language == 'en' else 'Perubahan formulir dibuang.')
+        return True
+
+    def _save_start(self):
+        return self._save_settings_step('start', {})
+
+    def reload_settings(self, step=None):
+        if step is None:
+            step = self._setup_steps()[max(0, self.currentId())]
+        self._fence_provider_test()
+        return self._submit_settings('load', None, step=step)
+
+    def _retry_settings_cleanup(self):
+        return self._submit_settings('retry_cleanup', None)
+
+    def _choose_avatar(self):
+        selected, _ = QFileDialog.getOpenFileName(self, self.labels["choose"], "", "Witch (Witch.model3.json witch.model3.json 魔女.model3.json)")
+        if selected:
+            self.avatar_path.setText(selected)
+
+    def _save_avatar(self):
+        if not self._avatar_pair_ready or self._renderer_read_failed:
+            return False
+        if self._avatar_save_done == self._renderer_revision:
+            self._avatar_save_done = None
+            return True
+        if self._avatar_save is not None:
+            return False
+        self.renderer_status.setText('Saving the paired avatar selection.' if self.language == 'en'
+                                     else 'Menyimpan pasangan pilihan avatar.')
+        self._submit_avatar_settings('save', model_path=self._avatar_path_draft(),
+                                     renderer=self._renderer_draft(), expected=self._avatar_expected)
+        return False
+
+    def _save_chat(self):
+        if not self.chat_model.text().strip():
+            raise ValueError("Choose a chat model before saving.")
+        return self._save_settings_step('chat', self._chat_values())
+
+    def _chat_values(self):
+        if self.api_key.text() and self.delete_chat_key.isChecked():
+            raise SettingsError()
+        identifier = self.chat_profile_id.text().strip()
+        profile = {**deepcopy(self._chat_profile), 'adapter': self.adapter.currentData(),
+                   'baseUrl': self.base_url.text().strip()}
+        if 'id' in profile:
+            profile['id'] = identifier
+        slot = {**deepcopy(self._chat_slot), 'profile': identifier,
+                'model': self.chat_model.text().strip()}
+        values = {'profiles': {identifier: profile}, 'slots': {'llm': slot}}
+        if self.api_key.text() or self.delete_chat_key.isChecked():
+            update = {'origin': endpoint(profile['baseUrl'])}
+            if self.api_key.text():
+                update['values'] = {'apiKey': self.api_key.text()}
+            else:
+                update['delete'] = True
+            values['secrets'] = {identifier: update}
+        return values
+
+    def _test_provider(self):
+        try:
+            values = self._chat_values()
+        except Exception as error:
+            self.test_status.setText(safe_settings_error(error, self.language))
+            return False
+        return self._test_settings_slot('llm', values, step='chat')
+
+    def _test_optional(self, step):
+        actions = self._optional_actions[step]
+        try:
+            values = self.optional_forms.form(step).values()
+        except Exception as error:
+            self.settings_status.setText(safe_settings_error(error, self.language))
+            return False
+        return self._test_settings_slot(actions['slots'].currentData(), values, step=step)
+
+    def _test_settings_slot(self, slot, values, *, step):
+        if not self._settings_ready or self._settings_pending is not None or self.test_future is not None:
+            return False
+        self.test_generation += 1
+        self._provider_request_generation = self.test_generation
+        self._provider_request = {'step': step, 'revision': self._step_revision(step), 'page': self.currentId()}
+        try:
+            self.test_future = self.settings_runtime.submit('test', {
+                'slot': slot, 'values': deepcopy(values), 'step': step,
+                'expected_version': self._step_versions[step]})
+        except Exception as error:
+            target = self.test_status if step == 'chat' else self.settings_status
+            target.setText(safe_settings_error(error, self.language))
+            return False
+        target = self.test_status if step == 'chat' else self.settings_status
+        target.setText('Testing…' if self.language == 'en' else 'Menguji…')
+        self._settings_buttons()
+        return True
+
+    def _invalidate_provider_test(self, *_args):
+        if not self._settings_applying:
+            self._step_revisions['chat'] += 1
+            self._step_dirty['chat'] = True
+        self._fence_provider_test()
+
+    def _optional_draft_changed(self, step):
+        if self.test_future is not None and self._provider_request['step'] == step:
+            self._fence_provider_test()
+
+    def _fence_provider_test(self):
+        self.test_generation += 1
+        if self.test_future is not None:
+            cancel = getattr(self.settings_runtime, 'cancel_test', None)
+            if cancel is not None:
+                try:
+                    cancel()
+                except Exception:
+                    self.settings_status.setText(safe_settings_error(SettingsError(), self.language))
+        self.test_status.clear()
+        if self.test_future is not None and self._provider_request['step'] != 'chat':
+            self.settings_status.clear()
+
+    def _show_provider_test(self, generation, value):
+        if self._closing or generation != self.test_generation:
+            return
+        self.test_future = None
+        self.test_button.setEnabled(True)
+        request = getattr(self, '_provider_request', {'step': 'chat'})
+        target = self.test_status if request['step'] == 'chat' else self.settings_status
+        target.setText(provider_test_text(value, self.language))
+
+    def _open_settings(self):
+        if self._closing or not self._settings_ready:
+            return False
+        for owner in tuple(self._settings_owners):
+            if not owner.closed:
+                continue
+            try:
+                clean = owner.shutdown(timeout=0)
+            except Exception:
+                clean = False
+            if not clean:
+                self.settings_status.setText('Previous settings cleanup is pending.' if self.language == 'en'
+                                             else 'Pembersihan pengaturan sebelumnya belum selesai.')
+                return False
+            self._settings_owners.remove(owner)
+            owner.deleteLater()
+        if self.settings_window is None or self.settings_window.closed:
+            self.settings_window = self._settings_window_factory(self.paths, self, language=self.language)
+            self.settings_window.saved.connect(self._settings_editor_saved)
+            if hasattr(self.settings_window, 'avatar_saved'):
+                self.settings_window.avatar_saved.connect(self._avatar_editor_saved)
+            self._settings_owners.append(self.settings_window)
+        self.settings_window.show()
+        self.settings_window.raise_()
+        self.settings_window.activateWindow()
+        return True
+
+    def _settings_editor_saved(self, document):
+        if self._closing:
+            return
+        if isinstance(document, dict) and type(document.get('version')) is int and document['version'] > self.draft_version:
+            self._accept_settings({'document': document, 'progress': self.state}, {
+                'step': None, 'revision': 0, 'initial': False, 'operation': 'editor',
+                'advance': False, 'page': self.currentId(), 'navigation': self._resume_navigation_revision})
+            # Dirty wizard drafts retain their captured version. A later Save
+            # must conflict until the user explicitly reloads that form.
+            self.settings_status.setText('Settings changed. Reload the affected wizard form before saving.'
+                if self.language == 'en' else 'Pengaturan berubah. Muat ulang formulir penyiapan sebelum menyimpan.')
+
+    def _open_chat(self):
+        from amika.ui.chat_window import ChatWindow
+        if self._closing or not self._settings_ready:
+            return
+        slot = self.document.get('slots', {}).get('llm') or {}
+        if not slot.get('model') or not self.document['profiles'].get(slot.get('profile')):
+            self.avatar_status.setText('Configure and save Chat before starting.' if self.language == 'en'
+                                       else 'Atur dan simpan penyedia Chat sebelum memulai.')
+            return
+        for owner in tuple(self._chat_owners):
+            if owner._closing and not owner.memory.settled:
+                self.avatar_status.setText("The previous chat's memory cleanup is pending. Wait and retry.")
+                return
+            if owner._closing:
+                try:
+                    clean = owner.shutdown(timeout=0)
+                except Exception:
+                    clean = False
+                if not clean:
+                    self.avatar_status.setText('Previous chat cleanup is pending. Wait and retry.' if self.language == 'en'
+                                               else 'Pembersihan chat sebelumnya belum selesai. Tunggu dan coba lagi.')
+                    return
+                self._chat_owners.remove(owner)
+                owner.deleteLater()
+        if self.chat_window is None or self.chat_window._closing:
+            try:
+                self.chat_window = ChatWindow(self.paths, self, language=self.language,
+                    player=self.playback_player, relay=self.playback_relay,
+                    conversation_policy=self.conversation_policy, settings_document=self.document,
+                    show_photo_tray=True)
+                self._chat_owners.append(self.chat_window)
+            except Exception:
+                self.avatar_status.setText("Text chat could not start. Close setup and retry.")
+                return
+        self.chat_window.show()
+        self.chat_window.raise_()
+        self.chat_window.activateWindow()
+
+    def _test_avatar(self):
+        if self._closing:
+            return
+        if self._renderer_read_pending or self._renderer_read_failed:
+            if self._renderer_read_pending:
+                self.renderer_status.setText(self.labels["renderer_loading"])
+            return
+        if (self.avatar_session is not None and self.avatar_session.window is None
+                and any(not value.process.stopped for value in
+                        getattr(self.avatar_session, "_retired", ()))):
+            self.inspect_button.setEnabled(True)
+            self.avatar_status.setText("The previous avatar is still stopping. Retry shortly.")
+            return
+        try:
+            request_id = self._submit_avatar_settings('validate', purpose='preview',
+                model_path=self._avatar_path_draft(), renderer=self._renderer_draft())
+        except (ValueError, RuntimeError, OSError):
+            request_id = False
+        if request_id:
+            self._avatar_test_pending = True
+            self.avatar_status.setText('Checking selected avatar assets.' if self.language == 'en'
+                                       else 'Memeriksa aset avatar terpilih.')
+            self._avatar_buttons()
+
+    def _load_validated_avatar(self, request, value):
+        if (self._closing or not self._avatar_request_current(request)
+                or value.get('model_path') != request['path']
+                or request['baseline'] != self._avatar_snapshot['revision']):
+            self._avatar_test_pending = False
+            return
+        selected = admit_renderer(value['renderer'])
+        expected = request['payload']['renderer']
+        if (set(selected) != set(expected)
+                or any(selected[key] != expected[key] for key in expected if key != 'bank')
+                or expected.get('bank') is not None and selected.get('bank') != expected['bank']):
+            raise ValueError('Avatar validation changed the selected renderer.')
+        try:
+            if self.avatar_session is None:
+                from amika.ui.avatar_loader import AvatarSession
+                self.avatar_session = AvatarSession(self.paths.child('cache/avatar-prepared'), self,
+                    renderer_settings=self.paths.root)
+                self.avatar_session.ready.connect(self._avatar_ready)
+                self.avatar_session.failed.connect(self._avatar_failed)
+            self.avatar_session.set_renderer_selection(selected)
+            self.inspect_button.setEnabled(False)
+            self._avatar_test_pending = True
+            self.avatar_status.setText('Loading avatar.' if self.language == 'en' else 'Memuat avatar.')
+            self.avatar_session.load(request['path'])
+        except (ValueError, RuntimeError, OSError):
+            self._avatar_test_pending = False
+            self.avatar_status.setText('The selected avatar could not be loaded. Select a valid local model and retry.')
+
+    def _avatar_ready(self, generation):
+        if self._closing or generation != self.avatar_session.generation:
+            return
+        self.avatar_window = self.avatar_session.window
+        self._avatar_test_pending = False
+        proxy = self.avatar_window
+        if (callable(getattr(proxy, "send_playback_event", None))
+                and proxy.report().get("renderer_backend") == "native-core"):
+            self.playback_relay.attach_avatar(proxy, model_session=generation)
+            self._playback_proxy = proxy
+        elif self._playback_proxy is not None:
+            self.playback_relay.attach_avatar(None, model_session=generation)
+            self._playback_proxy = None
+        self.inspect_button.setEnabled(True)
+        self.avatar_status.setText("Avatar siap." if self.language == "id" else "Avatar ready.")
+
+    def _avatar_failed(self, generation, code):
+        if self._closing or generation != self.avatar_session.generation:
+            return
+        self.avatar_window = self.avatar_session.window
+        self._avatar_test_pending = False
+        self.inspect_button.setEnabled(True)
+        self.avatar_status.setText("The selected avatar could not be loaded. Select a valid local model and retry. (" + code + ")")
+
+    def _invalidate_avatar_test(self, *_):
+        if self._avatar_applying or self._applying_renderer or self._closing:
+            return
+        self._avatar_dirty = True
+        self._renderer_revision += 1
+        self._avatar_save_done = None
+        self._avatar_test_pending = False
+        self._invalidate_resume_avatar_check()
+        if self.avatar_session is not None:
+            self.avatar_session.loader.cancel()
+            self.inspect_button.setEnabled(True)
+            self.avatar_status.clear()
+
+    def _playback_failed(self, code):
+        proxy = self._playback_proxy
+        if (self._closing or proxy is None or self.avatar_session is None
+                or proxy is not self.avatar_session.window
+                or self.playback_relay.model_session != getattr(proxy, "model_session", None)):
+            return
+        proxy.retire_playback(code)
+
+    def open_engines(self):
+        if self._closing:
+            return False
+        for owner in tuple(self._engine_owners):
+            if not owner.closed:
+                continue
+            try:
+                clean = owner.shutdown(timeout=0)
+            except Exception:
+                clean = False
+            if not clean:
+                self.settings_status.setText('Local engine cleanup is pending. Retry after it stops.'
+                    if self.language == 'en' else
+                    'Pembersihan mesin lokal belum selesai. Coba setelah berhenti.')
+                return False
+            self._engine_owners.remove(owner)
+            owner.deleteLater()
+        if self.engine_window is None or self.engine_window.closed:
+            from .engine_settings_window import EngineSettingsWindow
+            factory = self._engine_window_factory or EngineSettingsWindow
+            self.engine_window = factory(self.paths, self, language=self.language)
+            self._engine_owners.append(self.engine_window)
+        self.engine_window.show()
+        self.engine_window.raise_()
+        self.engine_window.activateWindow()
+        return True
+
+    def _close_avatar(self):
+        for owner in self._engine_owners:
+            try:
+                owner.close()
+            except Exception:
+                self.settings_status.setText('Local engine cleanup is pending.' if self.language == 'en'
+                                             else 'Pembersihan mesin lokal belum selesai.')
+        for chat in self._chat_owners:
+            chat.close()
+        for settings in self._settings_owners:
+            try:
+                settings.close()
+            except Exception:
+                self.settings_status.setText('Settings cleanup is pending.' if self.language == 'en'
+                                             else 'Pembersihan pengaturan belum selesai.')
+        if self._closing:
+            return
+        self._closing = True
+        self._fence_provider_test()
+        try:
+            self.settings_runtime.close(timeout=0)
+        except Exception:
+            self.settings_status.setText('Settings cleanup is pending.' if self.language == 'en'
+                                         else 'Pembersihan pengaturan belum selesai.')
+        self._settings_timer.stop()
+        self.api_key.clear()
+        self.optional_forms.clear_secrets()
+        self.playback_relay.close()
+        self._playback_proxy = None
+        self.playback_player.cancel("shutdown")
+        if self.renderer_preferences is not None:
+            self.renderer_preferences.close()
+        try:
+            self.avatar_settings_runtime.shutdown(timeout=0)
+        except Exception:
+            pass
+        self._avatar_save_timer.stop()
+        self._resume_avatar_timer.stop()
+        if self.avatar_session is not None:
+            self.avatar_session.close()
+        self.avatar_window = None
+
+    def shutdown_avatar_loading(self, timeout=3.0):
+        """Join preparation cleanup after the application GUI loop has exited."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        self._close_avatar()
+        clean = True
+        for owner in self._engine_owners:
+            try:
+                clean = owner.shutdown(timeout=max(0.0, deadline - time.monotonic())) and clean
+            except Exception:
+                clean = False
+        for settings in self._settings_owners:
+            try:
+                clean = settings.shutdown(timeout=max(0.0, deadline - time.monotonic())) and clean
+            except Exception:
+                clean = False
+        for chat in self._chat_owners:
+            clean = chat.shutdown(timeout=max(0.0, deadline - time.monotonic())) and clean
+        if self.test_worker:
+            clean = self.test_worker.close(timeout=max(0.0, deadline - time.monotonic())) and clean
+        if self.renderer_preferences is not None:
+            clean = self.renderer_preferences.shutdown(max(0.0, deadline - time.monotonic())) and clean
+        try:
+            clean = self.avatar_settings_runtime.shutdown(timeout=max(0.0, deadline - time.monotonic())) and clean
+        except Exception:
+            clean = False
+        if self.avatar_session is not None:
+            clean = self.avatar_session.shutdown(max(0.0, deadline - time.monotonic())) and clean
+        close_player = getattr(self.playback_player, 'close', None)
+        if close_player is not None:
+            clean = close_player(timeout=max(0.0, deadline - time.monotonic())) and clean
+        try:
+            clean = self.settings_runtime.shutdown(timeout=max(0.0, deadline - time.monotonic())) and clean
+        except Exception:
+            clean = False
+        return clean
