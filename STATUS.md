@@ -1,6 +1,6 @@
 # Migration status
 
-Updated: 2026-12-07 (Asia/Jakarta).
+Updated 2026-12-12 (Asia/Jakarta).
 
 Current character scope: **Witch only**. Other character models and the Hiyori
 default candidate are retired. Earlier multi-character measurements below remain
@@ -4388,3 +4388,878 @@ $env:QT_QPA_PLATFORM = 'windows'
     `releaseApproved: false` remain truthfully unaccepted until the fresh
     Windows VM pass and Witch provenance/redistribution approval complete.
 
+## 2026-12-08 — Witch setup for the Windows VM
+
+- Prepared the private `.local/vm-test-kit/Witch-VM/` folder. The selected
+  Witch metadata referenced 18 external expression files. The copy includes
+  the matching expression files from the read-only reference and points to
+  them inside its own folder. All 23 referenced assets passed validation.
+  Paired setup save, reopen and managed import passed with isolated test data.
+- Setup now compares folder and ZIP discovery results with the selected source
+  as a filesystem path. The Windows regression reproduces the empty candidate
+  list when the Qt picker supplies forward slashes and the worker returns backslashes.
+  The focused setup, avatar settings and import pytest suites reported **279
+  passed, 1 skipped**. Ruff passed for the two changed Python files.
+- The existing VM kit build passed a frozen smoke check on the Windows host
+  with `--avatar <portable model> --renderer legacy --smoke-test 1200`. It
+  painted **53 frames** with **18 expressions** loaded and reported clean
+  window, SDK, snapshot and worker shutdown.
+  Evidence: `.local/witch-vm-frozen-gap9flxj/report.json`.
+- Rebuilt the LGPL prototype with the discovery fix using a fresh PyInstaller
+  build under `.local/vm-avatar-patch-0.1.1/` and compiled the prototype using
+  `ISCC /DAppVersion=0.1.1`. The installer is
+  `.local/vm-test-kit/Amika Prototype Setup 0.1.1.exe` (72,803,866 bytes,
+  SHA-256 `561ac309db13a2fb3d6e47f3f3538ce3a5fc9724312f22f4af69f58e9ba1cf7c`).
+- The rebuilt bundle passed `check_bundle.py --codec-candidate`, the live strict
+  LGPL audit, all 14 setup tests, the frozen `--setup-doctor`, and all 33
+  frozen `--settings-probe` checks. The executable contains the patched Setup
+  event handler. Frozen reports are under `.local/vm-avatar-patch-0.1.1/verify/`.
+- Next, install `0.1.1` in the guest and import the local copy of the portable
+  folder via **Import folder**. Select its `.model3.json`, save the compatibility
+  renderer selection, and run **Test avatar**. Guest install, import, and overlay
+  verification are pending.
+
+## Desktop branding — source integration
+
+- Qt windows and the notification tray now reference the original Amika window and tray PNGs. PyInstaller and Inno Setup are configured to use the matching ICO; the Witch release manifest is unchanged.
+- `src/amika/ui/icons/{icon.ico,icon.png,tray-icon.png}` match the three original desktop-companion assets byte for byte.
+- The two icon checks failed before integration. After copying the originals, `pytest -q tests/test_launcher.py tests/test_bundle_notices.py` passed all 13 tests. The native source Setup smoke test (`--data-dir .local/icon-preview-b948 --smoke-test 1200`) opened the GUI and stopped its avatar workers. This is not a packaged-installer or VM test.
+
+
+## Desktop branding — Windows prototype verification
+
+- Built `dist/Amika/Amika.exe` and `Amika Prototype Setup.exe` in `.local/branding-vufdqy_p/` using the checked-in PyInstaller spec and Inno Setup prototype configuration (`AppVersion=0.1.1`).
+- Both packaged PNGs and the default icon image in each executable matched the originals byte for byte (`icon-resources.json`). Windows `PrivateExtractIconsW` returned identical pixels from the ICO, app and installer at 16, 32 and 256 px.
+- All 13 launcher and bundle tests passed. `scripts/check_bundle.py` and `scripts/audit_codecs.py` with the staged LGPL candidate reported no failures. Packaged Setup opened with isolated data and stopped its avatar workers (`setup-smoke.json`, `setup.png`).
+- Preview without installing: `.local/branding-vufdqy_p/dist/Amika/Amika.exe --data-dir .local/branding-vufdqy_p/preview --smoke-test 5000`. The installer was not run; clean-Windows install, upgrade and uninstall testing remains deferred.
+
+## 2026-12-09: Setup text contrast on Windows
+
+- The 0.1.1 stylesheet failed the dark-palette warning regression at **1.07:1**. In the first 0.1.2 frozen build, Windows UI Automation advanced from Language to Avatar with isolated data, opened the missing-model warning and dismissed it with OK. The warning measured **15.93:1**; the wizard title still measured **1.24:1**. Screenshots and the exit-0 worker-shutdown report are in `.local/ui-contrast-0.1.2/warning-p3xyo_xa/`.
+- Qt ModernStyle filled the page title with the dark system Base color. Wizard labels now let the parent surface show through. The rendered regression failed for the title before this change and passed afterward. `pytest -q tests/test_setup*.py tests/test_launcher.py tests/test_bundle_notices.py` with offscreen Qt and an isolated base directory: **107 passed**. Ruff passed for the changed theme and test.
+- The native Windows source run showed the Language heading at **15.93:1** and stopped its avatar workers (exit 0; `.local/ui-contrast-0.1.2/source-V2c63M/`).
+- Rebuilt `.local/ui-contrast-0.1.2-final-9gsxurie/Amika Prototype Setup.exe` (72,782,424 bytes; SHA-256 `0d3288effb804db2c9b4ba894dfe6ad1d5a019b32268ec183b7ef1c22818357d`). Both the bundle and strict LGPL codec audits passed with no failures.
+- In the rebuilt Windows app, the Language and Avatar headings and the missing-model warning each measured **15.93:1**. Dismissing the warning returned to Avatar; the app exited 0 and stopped its avatar workers. Screenshots and smoke report: `.local/ui-contrast-0.1.2-final-9gsxurie/warning-ffp99lfg/`. Next: install, upgrade, and uninstall on a clean Windows VM; release acceptance remains open.
+
+## 2026-12-09: Native main window with Witch and the chat sidebar
+
+- Start Amika waits for a fresh, generation-bound alpha frame before opening
+  the companion window. The selected Compatibility or Native Core worker
+  publishes through two bounded shared-memory slots at up to 30 frames per
+  second. The same worker moves Witch to the desktop through the tray and
+  restores the saved overlay placement. The scene pauses frame transfers
+  while hidden or minimized.
+- The lavender sidebar has selectable chat bubbles, scroll-follow with a
+  New messages action, an IME-aware composer, and a native Vision monitor
+  shortcut. The composer and collapsible controls reuse existing services.
+  Choose scene background imports a validated local JPEG with atomic replace
+  and backup. Background and Witch assets are excluded from the installer.
+- Windows source checks started both renderers with Witch on isolated profiles,
+  completed a deterministic chat turn, imported the local shrine JPEG, and
+  switched scene → desktop → scene with the same worker. The workspace
+  framebuffer included transparent, opaque, and partial alpha. Both runs
+  read back capture affinity `0x11` and confirmed native resource shutdown.
+  The 1280×720 client at 100% and 150% Qt scaling kept the composer visible.
+  Evidence: `.local/host-workspace-0.1.3/source-legacy-01/` and
+  `.local/host-workspace-0.1.3/source-core-scaled-01/`.
+- A controlled GDI crop on the Compatibility source workspace at 150%
+  scaling found 256/256 pixels of the owned background window with
+  exclusion active, and 0/256 when affinity was cleared. The check restored
+  affinity and shut down its workers.
+  Evidence: `.local/host-workspace-0.1.3/source-legacy-gdi-01/`.
+- The focused offscreen UI and launch run passed 131 tests covering Setup,
+  chat, preferences, voice, vision, scene import and capture affinity
+  (`--basetemp=.local/pytest-workspace-final-ui`). The sidebar fixtures also
+  covered Enter, Shift+Enter, IME commit, scroll position and light/dark
+  palette contrast.
+- The renderer, display protocol, and shared-frame regression suite passed
+  221 tests. The proxy, loader, and session fixture runs passed 146 tests.
+  Ruff passed for `src`, `tests`, `scripts`, and the packaging entry point.
+- Built and audited `.local/vm-test-kit/Amika Prototype Setup 0.1.3.exe`
+  (72,808,314 bytes, SHA-256
+  `c225bbe7312408a727217597c06f73658763c4fc50046244a585e3e7e6bf5c68`).
+  Both the bundle check and strict LGPL audit passed. All 234 packaged
+  Amika modules matched source bytecode. The archive check found no private
+  model or scene assets. Build records: `.local/companion-0.1.3-final-z9i_2562/`.
+- On the Windows host, the frozen 0.1.3 app reopened the same disposable
+  profile that started under 0.1.2. Compatibility drew a 690×1024 scene
+  frame, capture affinity read back as `0x11`, and the app stopped its
+  workers on exit. Settings, renderer selection, and setup checkpoint files
+  matched their prelaunch hashes. Evidence:
+  `.local/host-workspace-0.1.3/frozen-upgrade-01/`.
+- VMware reported zero running guests and the Windows 11 guest requires
+  manual unlock. Guest rendering and the in-place installer upgrade remain
+  pending. Run the kit's `check-upgrade-0.1.3.ps1 -DisposableAccount` in
+  a disposable guest profile, then run Start Amika and test scene and overlay
+  behavior with Compatibility. Release acceptance remains open.
+
+### Windows host installation
+
+- Upgraded the current Windows account from Prototype 0.1.2 to 0.1.3.
+  Inno Setup exited 0. Windows registered 0.1.3, the installed executable
+  matched the audited build, and both shortcuts pointed to it. The existing
+  profile directory remained in place.
+- The installed executable passed a Setup launch and worker-shutdown smoke
+  check with isolated data. Evidence:
+  `.local/amika-host-upgrade-0.1.3-20261209155337036.log` and
+  `.local/host-installed-0.1.3-20261209155421798/launch.json`.
+
+## 2026-12-09: Open the saved companion directly
+
+- The shortcut startup loads saved settings and avatar selection in the
+  background. Valid profiles enter the Witch chat workspace through the
+  existing provider admission, live scene frame, and startup receipt checks.
+  A valid 0.1.3 profile with only the start receipt missing takes the same path.
+- Incomplete setup opens at the first unfinished step. An automatic start
+  failure surfaces the Setup retry action. Both the full companion and the
+  explicit chat-without-avatar handoff dismiss Setup, center the chat window,
+  and retain the shutdown owner. The fallback does not record full activation.
+- 218 focused setup, launcher, settings, chat preference, and bundle tests
+  passed. The final startup-focused rerun passed 23 tests. Ruff and the
+  CRLF-aware diff check passed.
+- Native Windows source launches showed only chat for both eligible 0.1.3
+  fixtures and only Setup for a fresh fixture. The observer recorded zero
+  Setup Show events on successful automatic launch. The old profile without
+  a startup receipt received it after the Witch scene was ready.
+  Evidence: `.local/host-startup-0.1.4/` source runs.
+- Built `.local/vm-test-kit/Amika Prototype Setup 0.1.4.exe` (72,815,429
+  bytes, SHA-256 `791e7663207d5453ad2a1b5eca74b26da98a35f44a3ed0f798eb51de29d4ba7b`).
+  The bundle and strict LGPL codec audits passed. All 234 packaged Amika
+  modules matched source and the private asset check passed.
+  Evidence: `.local/companion-0.1.4-final-ylorwzyt/`.
+- The frozen app passed all three native startup cases with zero UI input.
+  Each configured profile showed only chat and a live Witch frame. The
+  fresh profile showed Setup. All three stopped their workers and exited 0.
+  Evidence: `.local/host-startup-0.1.4/` frozen runs.
+- Upgraded the current Windows account from 0.1.3 to 0.1.4. Inno Setup
+  exited 0, the registered version and installed binary matched the audited
+  package, and both Desktop and Start menu shortcuts pointed to it. The
+  existing profile directory stayed in place. Installer log:
+  `.local/amika-host-upgrade-0.1.4-20261209162321044.log`.
+- An initial smoke invocation with hidden window flags reached Setup.
+  Two native launches of the installed binary with normal window flags
+  went directly to chat with isolated 0.1.3 data. The final run reused the
+  same fixture directory with inherited environment, produced a 690×1024
+  stage frame, and stopped its workers on exit. Evidence:
+  `.local/host-startup-0.1.4/installed-complete-02/` and
+  `.local/installed-normal-0.1.4-ji_i9n_l/launch.json`.
+
+## 2026-12-09: Keep optional setup out of relaunch
+
+- Reproduced the reported return to Vision on frozen 0.1.4. The disposable
+  profile had already opened chat, with Vision and Visual commentary
+  enabled and Voice off. The old launcher treated the optional commentary
+  prerequisites as a reason to reopen Setup. Evidence:
+  `.local/host-startup-0.1.5/frozen-014-baseline-1/`.
+- Launch, provider admission, and startup receipt publication now use the
+  same required setup steps: language, Witch selection, Chat, and privacy.
+  Optional forms still validate their own prerequisites. The current saved
+  language can change through Settings after the initial choice.
+- 198 focused setup-progress, settings, avatar selection, and launcher
+  tests passed. Ruff and the CRLF-aware diff check passed.
+- Ten focused Setup GUI cases passed, including missing optional receipts,
+  the reported Vision configuration, and the required-step recovery paths.
+- The 0.1.5 source and frozen app each opened directly to Witch chat on
+  two consecutive launches of the reproduced profile. Setup appeared zero
+  times, the fixture saw zero provider connections, and all three saved
+  file hashes matched after each run. Evidence:
+  `.local/host-startup-0.1.5/` source and frozen 0.1.5 runs.
+- Built and audited `.local/vm-test-kit/Amika Prototype Setup 0.1.5.exe`
+  (72,803,257 bytes, SHA-256 `b4b457ac6cee9695a22ed5b5b0e64f5a8a4eba0a02e3120ce495af1b9403175f`).
+  Both package audits passed, all 234 frozen Amika modules matched source,
+  and the private asset check passed.
+- Upgraded the current Windows account from 0.1.4 to 0.1.5. The installer
+  exited 0, Windows registered 0.1.5, the installed binary matched the
+  audited build, and the Start menu and Desktop shortcuts pointed to it.
+  The profile directory stayed in place. Installer log:
+  `.local/amika-host-upgrade-0.1.5-20261209193334453.log`.
+- The installed executable passed two consecutive native launches with the
+  same isolated profile that reopened Vision in 0.1.4. Windows observed
+  only chat, Witch rendered live, the process made zero provider connections,
+  the profile hashes matched, and all owned workers stopped.
+  Evidence: `.local/host-startup-0.1.5/installed-015-1/` and
+  `.local/host-startup-0.1.5/installed-015-2/`.
+
+### Selected Witch model preflight investigation
+
+- The reported `native_crash` comes from the Compatibility model-check
+  process exiting before rendering. The selected Downloads model and
+  all 23 references matched the verified portable Witch package byte for
+  byte.
+- Installed 0.1.5 tested that exact model in the Compatibility overlay,
+  with the Setup **Test avatar** action, and in two normal chat launches
+  from isolated profiles. Every run rendered Witch and stopped its workers.
+  The reported crash did not recur in these checks.
+  Evidence: `.local/host-startup-0.1.5/selected-download-overlay-01/`,
+  `.local/host-startup-0.1.5/selected-download-test-avatar-02/`, and
+  `.local/host-startup-0.1.5/selected-download-chat-01-{1,2}/`.
+
+## 2026-12-10: Fix detached-console preflight `native_crash` (0.1.6)
+
+- Root cause: `Amika.exe` uses `console=True`. Under a detached Windows launch
+  (Start menu / Desktop shortcut / `DETACHED_PROCESS`), `_run_preflight`
+  redirected OS fds `1` and `2` to `os.devnull` via `os.dup2` without rebinding
+  `sys.stdout`/`sys.stderr`. When `live2d-py` printed its import banner to
+  `sys.stdout`, `Py_FinalizeEx` failed to flush with
+  `OSError: [WinError 1] Incorrect function` and exited with code `120`, which
+  `NativeModelPreflight` reported as `native_crash`.
+- Rebound `sys.stdout` and `sys.stderr` to the `os.devnull` sink in
+  `src/amika/avatar/preflight.py` and `src/amika/avatar/core_preflight.py`, and
+  added Windows `DETACHED_PROCESS` regression tests in
+  `tests/test_avatar_preflight.py` (reproduced `120 != 0` before fix, pass
+  after).
+- Verified: `.venv/Scripts/pytest.exe -q tests/test_avatar_preflight.py tests/test_avatar_core_preflight.py`
+  (**101 passed**) and `ruff check` passed.
+- Built and audited `.local/vm-test-kit/Amika Prototype Setup 0.1.6.exe`
+  (72,817,158 bytes, SHA-256
+  `136ef64c5cf96b68cf02cb21588934203d0ed4a2fea8f42ad73ae5e8d2446850`,
+  `Amika.exe` SHA-256
+  `224691ae6bf76bdb52a81acd5d08634fe1f93dacdcd6ec5674413b1a7c2da24a`). Both
+  `scripts/check_bundle.py` and strict LGPL `scripts/audit_codecs.py` exited 0.
+- Upgraded the current Windows account from 0.1.5 to 0.1.6
+  (`.local/amika-host-upgrade-0.1.6-20261210125410.log`, exit 0, registered
+  version `0.1.6`, installed binary SHA-256 matched).
+- Verified installed `0.1.6` under `DETACHED_PROCESS` with isolated profiles:
+  Witch overlay rendered 95 frames (`gui_started: true`,
+  `owned_avatar_workers_stopped: true`, exit 0), and two consecutive direct
+  chat launches opened straight to Witch chat (`startup_window: "chat"`,
+  `setup_visible: false`, `scene_frame_size: [690, 1024]`,
+  `owned_avatar_workers_stopped: true`, exit 0).
+- Next: clean-Windows VM install/upgrade/uninstall pass and Witch
+  redistribution approval remain open for release acceptance.
+
+## 2026-12-10 — Witch chat animation and CPU rendering (0.1.7)
+
+- Chat targets 60 frames per second. The worker schedules against the Windows
+  performance counter, skips missed deadlines, and signals the UI when a new
+  frame is ready. The UI repaints the avatar region and pauses the scene stream
+  while the window is hidden or minimized.
+- Setup and Settings offer **Automatic (GPU or CPU)** and **CPU (software)**.
+  Existing Compatibility selections use Automatic. If the hardware worker
+  fails to start, Automatic retries once in a fresh software worker within the
+  same startup deadline. The CPU worker uses a hash-verified Mesa llvmpipe
+  driver for Qt, PyOpenGL and Live2D. Native Core keeps its separate selection.
+- The CPU chat scene starts at 690×1024. Sustained expensive frames can lower
+  its render resolution to 345×512. The chat window and sidebar keep their
+  native resolution.
+- Using the selected external Witch model on the 144 Hz Windows host, the
+  instrumented chat painted 60.01 changing frames/s on the RTX 5050, with a
+  16.53 ms median interval and a 19.32 ms 95th percentile. The same
+  harness with the 0.1.6 worker painted 17.97 frames/s. On the i5-13450HX,
+  forced software rendering measured 39.94 frames/s at fixed full resolution
+  and 48.67 frames/s with adaptive resolution. These measurements each span
+  approximately ten seconds. Evidence under `.local/scene-pacing/` includes
+  `baseline-016`, `hardware-scene-05-qpc`, `cpu-source-017-01`, and
+  `cpu-adaptive-qpc-017-01`.
+- Focused suites passed for the renderer worker (169), CPU driver and
+  adaptive sizing (15), and Compatibility and Native Core timing/playback
+  (115). Settings and launcher coverage passed (275). These are separate
+  runs with overlapping coverage. Ruff passed for `src`, `tests`, `scripts`
+  and `packaging/entrypoint.py`.
+- On the first frozen build, direct chat passed on hardware, forced CPU and
+  simulated hardware-driver failure. Fresh data opened Setup. The long GPU
+  run once reported `AVATAR_CLEANUP` even though Windows observed the
+  renderer exit with code 0. An identical retry passed at 59.99 painted
+  frames/s. The CPU run passed at 44.66 frames/s. The aggregate error did
+  not identify the owner. Reports are in `.local/0.1.7-host-check/frozen-02/`
+  and `frozen-pacing-01/` and `frozen-pacing-02/` in the same directory.
+- Two deterministic regressions reproduced a race in which Qt could release
+  the renderer after the controller stopped but before consuming its final
+  close acknowledgement. The proxy now drains the remaining events before
+  releasing its lease. All 130 proxy, isolation and recovery tests passed,
+  including ordinary and reentrant close and missing acknowledgement cases.
+- The final installer is `.local/vm-test-kit/Amika Prototype Setup 0.1.7.exe`
+  (77,842,518 bytes, SHA-256
+  `a5dedcf3efbc01f540dfdd379df2efdf6a0cda5e927935e8a423c523812b541c`).
+  The bundle and strict LGPL codec audits passed. All 237 packaged Amika
+  modules matched current source. The package contains the pinned software
+  driver and its Mesa and LLVM notices. Build and audit evidence is in
+  `.local/prototype-0.1.7-final-r2/`.
+- Upgraded this Windows account from 0.1.6 to 0.1.7 and applied the final
+  installer with the shutdown fix. Both installer runs exited 0. The final
+  installed executable matched the audited SHA-256
+  `6cfcfc0f339a04598de366b8c6d1f1c276aabf5ddcea806f043de465193a89c0`.
+  Windows registered 0.1.7, both shortcuts target this executable, and the
+  existing user-data directory retained its creation timestamp. Evidence is
+  in `.local/0.1.7-host-check/installed-identity-final.json` and
+  `host-upgrade-final.json` in the same directory.
+- On the installed final build, the RTX 5050 painted 660 Witch frames in an
+  11.00-second observation (60.01 frames/s, 659 sampled pixel changes). The
+  first run painted at 59.97 frames/s for 5.00 seconds within an 11.00-second
+  observation (27.36 frames/s overall). Its report did not record the cause
+  of that gap. The repeat covered the full observation. Forced CPU rendering
+  on the i5-13450HX painted 501 frames in 10.99 seconds (45.58 frames/s,
+  500 changes) at 345×512. See `.local/0.1.7-host-check/installed-r2-pacing/`
+  and `installed-r2-auto-repeat/` in the same directory.
+- The installed build opened completed profiles directly into animated chat
+  on hardware, forced CPU, and automatic fallback with a missing hardware
+  driver. Windows confirmed the software driver loaded from the installed
+  package and read capture affinity `0x11` on the chat window. Fresh data
+  opened Setup. All installed runs exited 0, stopped their observed workers
+  and made zero provider connections. See
+  `.local/0.1.7-host-check/installed-r2-startup/verification.json`.
+- Sustained frame rates on other CPUs and clean-machine install/upgrade/
+  uninstall remain unmeasured in this run. Witch remains an external model
+  pending redistribution approval.
+
+## 2026-12-10 — Fish Audio streaming endpoint
+
+- The 0.1.7 Voice form saved the HTTP TTS path `/v1/tts` on a WebSocket URL.
+  The form now defaults to `/v1/tts/live`. The adapter uses the live path
+  when it encounters the exact former default, with the same credential
+  origin. Custom URLs retain their configured paths.
+  [Fish Audio WebSocket reference](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live)
+- The WebSocket fixture reproduced the old connection target. After the
+  fix, 194 provider, settings, and speech tests passed, including saved
+  credentials, both Fish URL forms, custom endpoints, and adapter selection.
+  Ruff and the diff check passed. These checks used fake transports.
+- For the installed 0.1.7, open **Settings → Voice**, enable **Spoken
+  replies**, and choose **Edit provider** under **Speech synthesis**. Set
+  the Provider URL to `wss://api.fish.audio/v1/tts/live` and save the form.
+  Use a new chat reply to verify speech with the existing Fish account and
+  Windows output device. A new installer build and live playback remain
+  unverified for this source change.
+
+## 2026-12-10 — Witch lip sync in Automatic and CPU modes (0.1.8)
+
+- In 0.1.7 only Native Core received playback timing. The default
+  Compatibility worker rendered and chat played speech independently.
+  With the selected Witch model, the pre-fix Windows fixture decoded a Fish
+  Audio MP3 and advanced its playback clock while the rendered mouth stayed
+  at its idle value. See `.local/lip-sync/baseline-gpu/verification.json`.
+- Both backends now admit playback for the current model session. The
+  Compatibility worker reads the same consumed-PCM snapshots as Native Core
+  and applies the measured speech envelope to the model's declared lip
+  parameters. Cancelling, muting, or completing playback restores the idle
+  pose. Authored framing and gesture commands remain specific to Native Core.
+- Before the change, four IPC regressions rejected valid Automatic and CPU
+  playback events. The final process, proxy and playback relay suite passed
+  282 tests. The focused overlay, motion, clock, and model
+  binding suite passed 124 tests. The Setup and speech integration suite
+  passed 58 tests, including old-session cancellation and late PCM callbacks
+  for Automatic, forced CPU, and Native Core. Ruff and the diff check passed.
+- The Windows source chat rendered the selected Witch on hardware and with
+  the bundled software driver. An isolated Fish Audio MP3 fixture supplied
+  two voiced portions and silence. The native mouth parameter rose during
+  both voiced portions, stayed at idle until PCM was consumed, returned to
+  idle in silence, and reset after completion. Both runs verified actual
+  scene frames, acknowledged playback, and joined all owned workers. The
+  local device clock was simulated. Reports are in `.local/lip-sync/fixed-gpu/`
+  and `fixed-cpu/` in the same directory.
+- An initial continuous device-rate test exposed an intermittent renderer
+  dropout on CPU when position updates arrived every 5 ms. The command
+  queue no longer rejects a command solely because of brief lock contention.
+  The proxy keeps one outstanding position and one latest waiting position,
+  with ordered begin, finish, and cancel events. A contention regression and
+  a burst of 42 position updates verify both changes. The final 5 ms runs
+  confirmed mouth motion on GPU and CPU throughout both voiced portions,
+  with no delivery errors and clean shutdown. See
+  `.local/lip-sync/continuous-{cpu,gpu}-final/verification.json`.
+- The final 0.1.8 installer is `.local/vm-test-kit/Amika Prototype Setup
+  0.1.8.exe` (77,846,750 bytes, SHA-256
+  `6e6d78ef888964afa9ad49c16ede23df8911ce38a8b5611439a313c59e1181e2`).
+  The bundle, strict LGPL codec, notices, and private-model audits passed.
+  All 237 frozen Amika modules matched source, including the Fish Audio URL
+  fix. See `.local/prototype-0.1.8-final/`.
+- The staged 0.1.8 renderer passed native GPU and CPU tests with the selected
+  Witch. Both showed mouth motion during the simulated Fish Audio speech,
+  reset during silence and after playback, and closed cleanly. The fully
+  frozen app also passed all 17 offscreen voice fixture checks. Reports are
+  under `.local/lip-sync/frozen-final-{gpu,cpu}/` and
+  `.local/lip-sync/frozen-voice-probe/`. The fixtures made no real provider
+  requests and played no physical audio.
+- Upgraded this Windows account from 0.1.7 to 0.1.8. Inno exited 0. The
+  installed executable SHA-256 matched the audited build
+  (`eb471a1cd3ccd9bf858517a2f0642fc9663e4f5112b32d34bc521ea0862bc7bc`),
+  both Windows shortcuts target it, and the existing user-data directory
+  remained in place. See `.local/lip-sync/host-identity-018.json` and
+  `.local/lip-sync/host-upgrade-018.json`.
+- The installed 0.1.8 opened directly into animated Witch chat with a
+  disposable saved profile. Capture affinity and worker shutdown passed and
+  the fixture saw zero provider connections. See
+  `.local/0.1.7-host-check/installed-018-auto/auto/verification.json`.
+
+## 2026-12-10 — Reference Witch speech expressions (0.1.9)
+
+- Read `../my waipu/src/expressionMap.js`, `live2dCompanion.js`, and the
+  decoded-audio cue path. The standard face follows the reply emotion during
+  the audio cue and clears at cue end. The optional authored bank adds
+  weighted face variants, body motion, timed reactions and comic effects.
+  The selected external Witch model declares the reference's 18 English
+  expression sidecars.
+- In 0.1.8 Compatibility and CPU applied lip sync without selecting a face.
+  The Native Core fallback looked for expression names from an older export.
+  Both now resolve the reference expression against the loaded model's
+  catalogue, with old names accepted when the model declares them. Native
+  Core keeps existing bank precedence. Compatibility applies the model's
+  expressions after consumed voice begins and restores its previous manual
+  expression or neutral when playback ends or is cancelled.
+- The Compatibility regression reproduced missing `bright-smile` and
+  `furrowed-brows` calls before the patch. The final overlay, playback,
+  mapping, and Core window suite passed 216 tests. A separate mapping and
+  authored-controller run passed 171 tests. Ruff and diff checks passed.
+- Source runs with the selected Witch rendered on GPU and forced CPU each
+  passed 12 checks. Two synthetic Fish Audio replies selected `bright-smile`
+  for `senang` and `furrowed-brows` for `marah`. Native Cubism sampled the
+  expected mouth-form and brow values after drawing. The mouth continued
+  opening with speech and the face stayed at idle before consumption and
+  returned to idle after each reply. Both runs acknowledged both segments
+  and shut down cleanly. The providers and playback clock were simulated.
+  See `.local/witch-expressions-019/{gpu-probe-1,cpu-probe-2}/verification.json`.
+- Built `.local/vm-test-kit/Amika Prototype Setup 0.1.9.exe` (77,825,279
+  bytes, SHA-256
+  `dad772f8222e7c6c1dc99bd8819138a075c330be25bab4896e834c0acd14195f`).
+  All 237 frozen Amika modules matched source. Bundle, strict LGPL codec,
+  notice and private-model audits passed. See `.local/prototype-0.1.9/`.
+- The staged Automatic startup selected software while the prior app and
+  packaging work were running. Animated direct chat, saved fixture data,
+  capture exclusion and shutdown passed. The test expected hardware, so it
+  recorded a renderer-mode mismatch. See
+  `.local/0.1.7-host-check/frozen-019-auto/auto/verification.json`.
+- Upgraded this Windows account from 0.1.8 to 0.1.9. Inno exited 0. Windows
+  registered 0.1.9, both existing shortcuts resolved to the audited executable
+  (`9ecf324a17bfe2d99c04eb251c125997d0441163926c33e946d42ddccf82d9ef`), and the
+  user-data directory stayed in place. The installed Automatic smoke opened
+  directly into Witch chat on hardware, reported 60.45 painted frames/s in
+  its short sample, confirmed capture affinity and shutdown, and made zero
+  provider connections. Evidence is in `.local/witch-expressions-019/` and
+  `.local/0.1.7-host-check/installed-019-auto/auto/verification.json`.
+
+## 2026-12-10 — Compatibility motion between frames (0.1.10)
+
+- Read the reference `live2dCompanion.js` update loop and animation defaults.
+  It uses exponential lip easing at 14/s and a 50 ms animation-delta cap.
+  It composes idle clips, speech gestures, synthetic tracking and torso
+  offsets after expressions and before physics. In 0.1.9 Automatic and CPU
+  used immediate PCM amplitude and native blink, breath and physics.
+- Compatibility now shares the existing authored pose and speech controllers.
+  It reads only the model's supported head, gaze, brow and body controls,
+  preserves recorded idle where present, and applies offsets to the fresh
+  Cubism frame before physics. Both CPU and hardware modes use the same
+  14/s mouth easing between confirmed device updates and on natural release.
+  Cancellation clears residual mouth motion and retired models start fresh.
+- The focused overlay, smoothing, authored pose and playback suites passed
+  327 tests. The adapter and its controller regression run passed 152.
+  Ruff and the diff check passed.
+- The Windows A/B replay used the selected external Witch and simulated Fish
+  Audio, chat, and device snapshots. The eleven baseline source modules in
+  the animation path matched the frozen 0.1.9 code. Its mouth went through
+  the 10–90% range in one frame, and its gaze and two torso axes were static
+  in the fixture. 0.1.10 rendered 6–9 intermediate mouth levels across
+  rises and releases of 155–171 ms. Gaze and all torso axes moved in idle
+  and speech. Both hardware and forced CPU passed all 18 candidate checks,
+  including facial expressions, mute, playback acknowledgement and shutdown.
+- Idle scene presentation in the same fixture was 59.92 → 60.09 FPS on
+  the RTX 5050 and 36.06 → 36.88 FPS in forced CPU mode. The corresponding
+  95th-percentile intervals were 19.98 → 21.84 ms and 39.93 → 34.92 ms.
+  These are host measurements. The reference was read only. Reports are
+  in `.local/witch-motion-0110/` under `baseline-{gpu,cpu}-1` and
+  `candidate-{gpu,cpu}-1`.
+- Built `.local/vm-test-kit/Amika Prototype Setup 0.1.10.exe` (77,859,956
+  bytes, SHA-256
+  `603b1a8365c219fbeedb82a4b5c3a68263a3c9e5cf1fadac13c73b92fb4a8366`).
+  All 238 frozen Amika modules matched source, including the motion
+  adapter, mouth controller and overlay. Bundle, codec, notice and private
+  asset checks passed. See `.local/prototype-0.1.10/delivery.json`.
+- Upgraded this Windows account from 0.1.9 to 0.1.10. Installer exit was 0,
+  the saved profile directory stayed in place and both shortcuts resolve
+  to the audited binary (`277fec82feed1e5e479090239d31ecad1687a7153d2e62fb073c28fd7fde45bd`).
+  The installed hardware smoke opened directly to animated chat, confirmed
+  capture exclusion and shutdown, and painted 58.17 FPS in its short
+  sample. Its fixture made zero provider connections. Evidence is under
+  `.local/witch-motion-0110/host-*.json` and
+  `.local/0.1.7-host-check/installed-0110-auto/auto/verification.json`.
+
+## 2026-12-11 — Progressive Fish Audio (0.1.11)
+
+- Ported the reference's opt-in `progressivePlayback` path. **Start playback
+  earlier** in the Fish Audio speech settings requests 44.1 kHz mono PCM16.
+  The speech worker forwards a bounded 120 ms prefix or a successfully
+  finished shorter sentence to one Windows playback session. The LLM and
+  subsequent Fish chunks can progress during playback.
+- The growing stream retains one sentence identity, verifies monotonic device
+  consumption, and waits for successful provider closure, the trailing pause,
+  native drain and worker cleanup before acknowledging speech. Stop and mute
+  cancel the device and provider. The avatar receives live consumed-PCM levels
+  and keeps the active speech and model identities. Encoded playback remains
+  available when the Fish setting is off.
+- The speech, provider cleanup, chat, and memory run passed 92 fixture tests.
+  This includes delivering the 120 ms prefix before the gated provider tail,
+  preserving split sample bytes, refusing an early receipt, starting short
+  sentences, and cancelling on mute. Qt and avatar relay checks passed 70.
+- The final combined provider, settings, speech, WASAPI, memory, and avatar
+  run passed 504 tests. Ruff and diff checks passed. Progressive speech holds
+  one bank expression across refills and uses the consumed audio level. The
+  buffered path retains its prepared full-sentence rhythm.
+- With the same silent PCM and intentionally delayed simulated provider tail,
+  Windows first consumed progressive voice after 412 ms against 2,018 ms
+  buffered in source. With the audited frozen worker the figures were 395 ms
+  and 2,105 ms. The progressive worker resumed after a forced starvation,
+  drained all 71,001 frames including the final pause, and exited before the
+  playback receipt. The malformed-tail fixture produced no success receipt.
+  These are native device-clock measurements with fixture providers and
+  silent audio. See `.local/fish-progressive-0111/`.
+- Built `.local/vm-test-kit/Amika Prototype Setup 0.1.11.exe` (77,872,173
+  bytes, SHA-256
+  `49e60d1f2a82e54dfa76ddde78e160fad75a21f15c0ce6bf5f11a5533427f292`).
+  All 239 packaged Amika modules matched source. Bundle, codec, notices and
+  private-model audits passed. See `.local/prototype-0.1.11/delivery.json`.
+- Upgraded this Windows account from 0.1.10 to 0.1.11. The installer exited 0,
+  the profile directory stayed in place, and both shortcuts resolve to the
+  audited executable (`a80569e867f1f2c52df64f44c893bfa420239e03f606c5e34ee7d3f9e3510f88`).
+  The installed build opened directly into Witch chat with a disposable
+  saved profile. Capture exclusion, hardware rendering and shutdown passed
+  with zero provider connections. See `.local/fish-progressive-0111/host-*.json`
+  and `.local/0.1.7-host-check/installed-0111-auto/auto/verification.json`.
+
+## 2026-12-11 — Vision Monitor Apply and Close (0.1.12)
+
+- Reproduced the Windows exit with a fixture camera and a running Qt event
+  loop. The hidden Setup wizard owned the visible chat. The independent
+  Vision Monitor counted as the last primary window, so closing it emitted
+  `lastWindowClosed` and ended the event loop. Chat now owns each monitor,
+  and the monitor opts out of Qt's quit-on-close behavior.
+- **Apply / Terapkan** saves the permitted screen region and preferred camera
+  fingerprint through the versioned settings transaction. Saving runs off the
+  GUI thread and finishes if the monitor closes immediately. **Close / Tutup**
+  and the title-bar **×** discard subsequent edits. Closing the last monitor
+  still releases continuous capture and clears its visual context.
+- The combined Vision, settings, chat preferences, tray and launcher fixture
+  run passed **828 tests**. It covers camera selection, a live event loop
+  after monitor closure, reopening, active chat and capture during Apply,
+  competing drafts and retry after a write failure. Ruff passed on the
+  changed modules and tests. See `.local/vision-0112/pytest-final.log`.
+- Built `.local/vm-test-kit/Amika Prototype Setup 0.1.12.exe` (77,865,520
+  bytes, SHA-256
+  `7fe3f4f680f7fe4704deefe46b594f835dc3e52d7e9a66abcc4fcae8ba819e06`).
+  All 239 frozen Amika modules matched source. Bundle, codec, notices and
+  private-model audits passed. The frozen Vision probe passed **17/17**
+  fixture checks, including last-monitor cleanup. See
+  `.local/prototype-0.1.12/delivery.json` and
+  `.local/prototype-0.1.12/frozen-vision/report.json`.
+- The audited Windows executable passed **7/7** native UI automation checks
+  with a disposable saved profile, hidden Setup and visible Witch chat. Apply
+  saved a 405-pixel region. Closing after editing it to 512 and reopening
+  restored 405. Both close controls kept chat visible, and closing chat
+  exited with code 0. Camera selection used deterministic fixtures in the
+  regression suite. See `.local/vision-0112/frozen-ui-0973d750/verification.json`.
+- Upgraded this Windows account from 0.1.11 to 0.1.12 in place. The installer
+  exited 0 without requesting a reboot. All 539 installed application files
+  matched the audited bundle byte for byte. The Desktop and Start menu
+  shortcuts resolve to the upgraded executable. The saved profile directory
+  retained its creation time. See `.local/vision-0112/host-upgrade.json`
+  and `.local/vision-0112/host-identity.json`.
+- The installed executable passed all seven Vision Monitor UI checks with
+  an isolated profile, including Apply, both close controls and clean chat
+  shutdown. The first disposable launch reached Setup. Relaunching that same
+  fixture opened chat with Setup hidden and stopped all owned workers on exit.
+  The initial cause was not established. See
+  `.local/vision-0112/installed-ui-b3680777/verification.json` and
+  `.local/vision-0112/installed-ui-c33196a3/relaunch.json`. Selecting the
+  user's physical camera remains a separate device check.
+
+## 2026-12-11 — Keep Vision capture active in chat (0.1.13)
+
+- **Camera** and **Share screen** start local capture independently. Chat shows
+  a source as active after receiving a fresh frame. Closing Vision Monitor with
+  **Tutup** or **×** releases the preview and camera picker. Reopening attaches
+  previews to the same workers. Last-chat exit shuts down capture. All three
+  switches start off at the next launch.
+- **Continuous Vision** controls automatic scene descriptions for both sources.
+  Turning it off cancels automatic analysis and invalidates passive chat
+  context. An explicit visual question can still request a fresh image.
+  Provider errors leave healthy local capture available. **Apply** saves the
+  preferred camera and region. Saving a single camera or screen permission in
+  **Settings → Privacy** releases the revoked source and keeps the other live.
+- The source Vision, chat routing, commentary, tray and settings run passed
+  **902 tests**. An additional chat preferences, sidebar, settings wizard,
+  Setup and launcher run passed **169 tests**. These used isolated profiles
+  and deterministic provider/device fixtures. See
+  `.local/vision-0113/vision-tests.log` and
+  `.local/vision-0113/privacy-launch-tests.log`.
+- Built `.local/vm-test-kit/Amika Prototype Setup 0.1.13.exe` (77,877,921 bytes,
+  SHA-256 `2f613d998c84d37d8acac65f9125e9e3a42454d2eeff141b7a8fc01c7e4886ed`).
+  The bundle, codec, notices and private-model audits passed. All 239 frozen
+  application modules matched source. Frozen Vision passed 22/22 and chat
+  Vision passed 12/12. The commentary probe passed 24/24 on its third run.
+  On two earlier runs, two private-guidance assertions missed the real-time
+  freshness deadline. A single-core trace reproduced the expiry while both
+  capture selections stayed current. All attempts and the trace are listed in
+  `.local/prototype-0.1.13/delivery.json`.
+- **Windows upgrade.** Upgraded the current user from 0.1.12 to 0.1.13.
+  Inno exited 0 and all 539 installed application files matched the audited
+  bundle. The Desktop and Start menu shortcuts launch the upgraded executable.
+  The existing profile directory and the bytes of the settings, DPAPI
+  credential store, setup progress and renderer selection were preserved.
+  See `.local/vision-0113/host-upgrade.json`.
+- **Installed app and screen capture.** The upgraded executable passed all
+  14 Windows UI checks with a disposable saved profile. It opened chat directly,
+  saved the capture region with **Apply**, and kept sampling an owned window
+  after using **Close** and **×**. Reopening restored the enabled switch.
+  The source switched off, chat exited cleanly, and all three switches were
+  off on the next launch. The test observed zero provider connections.
+  See `.local/vision-0113/installedui-fce182b0/verification.json`.
+- **Physical webcam on this Windows PC.** The staged and installed executables
+  each passed 10/10 checks with the one hardware webcam matching the saved
+  camera fingerprint. With an isolated Indonesian profile and Continuous
+  Vision off, the native **Kamera aktif** indicator stayed fresh for seven
+  seconds after **Tutup**, beyond the five-second frame expiry. Reopening
+  showed the source enabled. Switching it off cleared the indicator and chat
+  exited cleanly. Both runs observed zero provider connections. Windows did
+  not expose a separate per-process camera-use marker. The LED was unobserved.
+  See `.local/vision-0113/physicalcamera-b43c399a/verification.json`
+  (installed) and `.local/vision-0113/physicalcamera-ae27fcce/verification.json`
+  (staged).
+
+## 2026-12-11 — Saving Fish Audio playback settings (0.1.14)
+
+- Reproduced **Settings could not finish. Preserve the draft and retry.** with
+  isolated Windows profiles. An avatar-settings lock could block the editor's
+  reread of Setup progress after committing the Voice form. A settings-file
+  lock could block the same save before committing.
+- The Settings editor receives its exact committed document without rereading
+  Setup. The save waits briefly for a contended settings lock, then reports a
+  specific retry message if the lock persists. The draft remains editable.
+- The settings and chat-preferences suite passed **282 tests**. Five additional
+  isolated native Qt and DPAPI checks exercised the Fish Audio Voice form.
+  They verified one revision per save, draft preservation under contention,
+  and unchanged credential ciphertext and Setup receipts. No provider
+  connections were made. See `.local/fish-save-diagnosis/settings-tests.log`
+  and `.local/fish-save-diagnosis/agent/fixed-58fc056a/report.json`.
+- Built `.local/vm-test-kit/Amika Prototype Setup 0.1.14.exe` (77,873,514
+  bytes, SHA-256 `e53817995c272284c8b021f7e4129a15c44d3a58eabd0c65586605b4c1bd89cd`).
+  The initial collection ran out of disk space. A fresh staging tree reused
+  537 byte-identical dependencies. All 239 frozen Amika modules matched
+  source, and the bundle, codec, notices and private-model audits passed.
+  Frozen Settings passed **33/33** with Windows DPAPI and fixture providers.
+  See `.local/prototype-0.1.14/delivery.json`.
+- Upgraded the current Windows user from 0.1.13 to 0.1.14 in place. Inno
+  exited 0 without a reboot. All 539 installed application files matched
+  the audited build. The Desktop and Start menu shortcuts target the
+  upgraded executable. The profile directory and the bytes of settings,
+  encrypted credentials, setup progress and renderer selection were
+  preserved. See `.local/prototype-0.1.14/host-upgrade.json`.
+- The installed executable passed **33/33** native Settings checks using
+  a disposable profile, Windows DPAPI and mocked provider transports. All
+  windows and workers closed, and the process exited 0. See
+  `.local/prototype-0.1.14/installed-settings/data/report.json`.
+
+## 2026-12-11 — Preserve the credential file during Voice saves (0.1.15)
+
+- Reproduced **Settings storage is unavailable. Check access and retry.**
+  with native Settings and Windows DPAPI in two isolated profiles. Windows
+  reported error 5 when replacing identical `secrets.dat` bytes while the
+  file was read-only or a reader denied deletion. The save rolled back and
+  the draft stayed editable. The exact cause of the reported PC failure
+  remains unconfirmed.
+- The transaction now skips byte-identical files and retains the journal
+  and recovery checks for both files. Both Windows reproductions saved
+  successfully with the restriction still active. The stored key and
+  credential bytes were preserved. Passed 141 related tests and the
+  focused recovery regression. See `.local/fish-save-diagnosis/agent/`
+  reports `windows-write-ce130ff0` and `windows-write-fixed-af51a9fc`.
+  The final 0.1.15 source passed all 62 transaction, settings foundation
+  and settings runtime tests.
+- Built `.local/vm-test-kit/Amika Prototype Setup 0.1.15.exe` (77,871,130
+  bytes, SHA-256 `650542ab83677762bae4b78f4bb6231ec4dfaada713d22eaaaa5560061c1d22c`).
+  All 239 frozen application modules and 539 payload files passed verification.
+  Bundle, codec, notice and private-asset audits passed. The frozen Settings
+  probe passed **33/33** with real Windows DPAPI and mock providers.
+  See `.local/prototype-0.1.15/delivery.json`.
+- Upgraded this Windows account from 0.1.14 to 0.1.15. Inno exited 0
+  without a reboot. All 539 installed files matched the audited build.
+  Both shortcuts target the new executable, and the profile directory
+  and saved configuration files were preserved byte for byte.
+  See `.local/prototype-0.1.15/host-upgrade.json`.
+- The installed executable passed **10/10** native Voice UI checks using
+  a disposable Fish Audio profile. **Start playback earlier** saved once
+  while a Windows file handle blocked replacement of the encrypted key.
+  The key, encrypted bytes and Setup receipt were preserved. The app and
+  workers exited cleanly, with zero provider connections. See
+  `.local/fish-save-diagnosis/agent/voice-ui-7460eb05/report.json`.
+
+## 2026-12-12 — Voice provider edit diagnosis on 0.1.15
+
+- Reproduced the reported storage banner in the installed app with an
+  isolated Fish Audio profile when Windows blocked replacement of
+  `settings.json`, or when a changed key required replacing a blocked
+  `secrets.dat`. The instrumented source fixtures reported WinError 5 in
+  both cases. The draft and both files were preserved.
+- In the installed app, **Edit provider** saved with a blank key or the
+  same key while the credential file was held open. A different key
+  saved with unrestricted storage. No provider connections occurred.
+  Evidence is under `.local/fish-save-diagnosis/agent/`
+  (`edit-provider-f065ed3b` and the five installed Voice UI runs).
+- Windows granted the installed profile folder and both files the
+  access used for replacement at the time of the check. The
+  filename-only live trace recorded no settings operations before
+  its deadline. The failed operation from the reported save remains
+  unconfirmed. See `.local/fish-save-diagnosis/save-events-d68b4749.json`.
+- With the installed app open, a live file trace observed removal of the
+  temporary transaction journal followed by release of the write locks.
+  The saved settings and credential file timestamps retained their previous
+  values. The failure points to preparation of the journal, before either
+  saved file is replaced. Windows file notifications do not identify the
+  failing syscall or its return code. The second trace captured a brief
+  service lock with no journal or saved-file changes. See
+  `.local/fish-save-diagnosis/save-events-4cff1c6e.json` and
+  `.local/fish-save-diagnosis/save-events-60e6b7ca.json`.
+
+## 2026-12-12 — Report the operation behind a failed Settings save (0.1.16)
+
+- Settings now reports whether the save failed while preparing its journal,
+  updating settings or encrypted credentials, or committing the journal.
+  Atomic writes distinguish opening, writing, flushing, syncing, closing,
+  and renaming a temporary file. The banner includes the numeric Windows
+  error or OS errno when available. Read and lock errors also retain an
+  operation and numeric code. The banner takes no paths, raw exception text
+  or form contents.
+- All **137** core, transaction, Settings runtime and wizard tests passed.
+  A forced journal rename failure reports its phase and error 32 in the
+  Settings banner. The regression verifies the original settings bytes
+  and the removal of the temporary file and writer locks. See
+  `.local/fish-save-diagnosis/diagnostic-0116-tests.log`.
+- Built and audited `.local/vm-test-kit/Amika Prototype Setup 0.1.16.exe`
+  (77,885,033 bytes, SHA-256
+  `2a486b2af99842103c7d0780503ed2c1df67bc617ddc5873759a3e4886a946a2`).
+  All 239 frozen modules matched source. The frozen Settings probe passed
+  **33/33**. A separate Windows sharing test with the archived application
+  modules reported Windows error 5 for the blocked settings-file rename.
+  The previous settings survived, and a retry succeeded after the handle
+  closed. See `.local/prototype-0.1.16/delivery.json`.
+- Upgraded this Windows account from 0.1.15 to 0.1.16. The installer exited
+  0 without a reboot. All 539 installed application files matched the build,
+  both shortcuts target it, and the saved profile configuration files
+  retained their bytes. The next live save will determine the user-specific
+  error. See `.local/prototype-0.1.16/host-upgrade.json`.
+
+## 2026-12-12 — Settings saves through Windows sharing conflicts (0.1.17)
+
+- The user's 0.1.16 Settings banner identified the temporary journal rename
+  during preparation and Windows error 32. A disposable Windows fixture
+  reproduced that exact banner by holding the prepared journal's temporary
+  file open without delete sharing for 400 ms.
+- Saves with unchanged credentials now atomically replace `settings.json`
+  while holding the existing transaction locks. Credential changes still
+  use the two-file journal, and recovery runs before either save path.
+  Settings replacements retry the same temporary file for up to 1.25 s
+  on Windows sharing and lock violations.
+- All **356** Settings, core and renderer-selection tests passed. Five live
+  Windows file-sharing checks with disposable profiles passed. The settings
+  update succeeded with a brief sharing violation and with a journal
+  replacement blocker armed. A credential update succeeded after its journal
+  handle closed. Persistent locks preserved settings, credentials and the
+  draft. The fixtures made zero provider connections.
+  See `.local/fish-save-diagnosis/sharing-0117-tests.log` and
+  `.local/fish-save-diagnosis/agent/journal-sharing-fixed-211c3f8d/report.json`.
+- Built and audited `.local/vm-test-kit/Amika Prototype Setup 0.1.17.exe`
+  (77,871,912 bytes, SHA-256
+  `731362b921e3a8c5473fd16e7e37f5e28eb4dfa7e5ab2ddbb333bb25b05b7086`).
+  All 239 frozen modules matched source and the frozen Settings probe
+  passed **33/33**. The archived 0.1.16 modules reproduced the journal
+  rename failure. The archived 0.1.17 modules saved the same Voice change
+  without writing a journal and recovered after a 450 ms sharing lock.
+  See `.local/prototype-0.1.17/delivery.json`.
+- Upgraded this Windows account from 0.1.16 to 0.1.17. Inno exited 0
+  without a reboot. All 539 installed files matched the audited build,
+  both shortcuts target it, and the saved profile configuration files
+  retained their bytes. See `.local/prototype-0.1.17/host-upgrade.json`.
+
+## 2026-12-12 — Qt Quick trial in native chat
+
+- The source launcher accepts `--scene-trial widgets` or `--scene-trial qt-quick`
+  with an explicit Witch model and a fresh repository `.local` data directory.
+  Qt Quick draws Witch into an OpenGL texture at the display's pixel density.
+  Drag Witch with the left mouse button. Her position stays proportional on
+  resize, clips to the scene, and resets in a new trial. Both presenters use
+  the same Compatibility motion and playback code. Qt Quick uses the basic
+  render loop for reliable teardown in the PySide6 window container.
+- Three alternating Windows Widgets/Qt Quick pairs used the same Witch
+  snapshot, RTX 5050 Laptop GPU, 1280×780 chat, 100% scale, 144 Hz display and
+  60 FPS cap. Each idle and speaking workload had five seconds of warm-up and
+  30 seconds of measurement. Widgets records fresh-buffer paints and Qt Quick
+  records swaps after a new avatar draw. Speech uses a fixture PCM clock.
+  Widgets drew 690×1024 RGBA buffers and Qt Quick drew 762×1131 textures.
+  All six runs completed and released their workers.
+
+| Workload | Widgets / Quick minimum FPS | Widgets / Quick median p95 | Widgets / Quick median p99 | Widgets / Quick gaps over 25 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 59.93 / 57.43 | 18.79 / 25.52 ms | 20.11 / 29.56 ms | 2 / 313 |
+| Speaking | 60.00 / 59.93 | 18.42 / 26.18 ms | 19.22 / 29.16 ms | 0 / 324 |
+
+- Live Windows checks used the same Witch at 100% and at a simulated 150%
+  with `QT_SCALE_FACTOR=1.5`. At 150%, Qt Quick drew at its 932×1383 target.
+  Widgets enlarged a 689×1024 frame to 931×1383. Screenshots show sharper
+  linework in the Qt Quick scene. Drag, edge clamping, fresh-trial placement,
+  chat typing, avatar alpha over both backgrounds and shutdown passed at both
+  scales.
+  Excluding the chat exposed only the owned underlay in the GDI sample.
+  Fixture PCM drove native mouth movement and the `bright-smile` expression.
+  Muting returned Witch to idle. Reports and screenshots are under
+  `.local/qt-quick-visual/`.
+- The existing Windows software overlay rendered Witch using Mesa llvmpipe.
+  It drew 177 frames during a 4.5-second smoke check and released the renderer
+  and workers. See `.local/qt-quick-visual/cpu-overlay-a/report.json`.
+  All **443** focused tests passed. Ruff passed for the changed Python files.
+- The trial missed the performance gate. Idle p95 rose 35.8% and Qt Quick
+  had more gaps in both workloads. Delivery is a source preview. Run from the
+  repository and choose a fresh `.local` directory for every launch.
+
+  ```powershell
+  & .venv/Scripts/python.exe -m amika --scene-trial qt-quick --avatar '.local/vm-test-kit/Witch-VM/魔女.model3.json' --data-dir .local/qt-quick-preview
+  ```
+
+  Add `--report .local/qt-quick-preview/timing.json` for a timed run. Raw
+  results and the comparison are under `.local/qt-quick-trial/series/`.
+
+## 2026-12-12 — Witch torso gestures during streamed speech
+
+- Progressive Fish Audio now schedules the reference's authored nods, tilts,
+  and weight shifts from the consumed PCM level. The zero-energy cue used for
+  a growing stream previously supplied emotion without triggering gestures.
+  The shared scheduler carries an active pose across short refills and pauses
+  its speech timeline while PCM consumption stalls. The existing playback
+  identity governs mute and cancellation.
+- The real Windows Widgets scene compared the same seeded Witch with the
+  streamed gesture scheduler disabled and enabled. A 2.16-second synthetic
+  voice stream arrived in 120 ms refills. Post-draw torso X/Y/Z spans rose
+  from **1.74 / 2.74 / 2.34** to **6.92 / 9.48 / 8.03** parameter units on
+  the RTX 5050. Idle spans were comparable. Natural completion and mute
+  released lip sync, and both runs closed their renderer workers cleanly.
+  The probe used fixture PCM with simulated device consumption.
+- Forced CPU rendering with Mesa llvmpipe passed all seven playback and
+  shutdown checks. Its 77 speaking frames moved on all three torso axes.
+  The working probe installs its frame instrumentation after driver selection.
+  See `.local/speech-body-motion/seeded-software-final/report.json`.
+- All **714** focused speech, renderer, and playback tests passed. The Core
+  regression checks torso movement after physics, hold and resume, silence,
+  and release on mute. Ruff and the diff check passed.
+- Run this source check from the repository with a new probe name. It opens
+  an isolated chat with the local Witch model and replays fixture speech.
+
+  ```powershell
+  & .venv/Scripts/python.exe .local/speech-body-motion/compare.py check-witch-motion
+  ```
+
+  Evidence is under `.local/speech-body-motion/` in `comparison.json`,
+  `seeded-control/report.json`, and `seeded-candidate/report.json`.
+
+## 2026-12-12 — Streamed speech motion Windows upgrade (0.1.18)
+
+- Built `.local/prototype-0.1.18/Amika Prototype Setup 0.1.18.exe`
+  (77,880,420 bytes, SHA-256
+  `778bf899f66d8ee646e646582838710f61ee2ab8e46338f37f929b9162aa7306`).
+  All 240 frozen Amika modules matched source. The bundle, strict LGPL codec,
+  notices, and private-model audits passed.
+- With the same progressive PCM fixture, the 0.1.17 archive scheduled zero
+  speech gestures and the 0.1.18 archive scheduled two and moved all three
+  torso axes. The packaged voice probe passed 17/17 fixture checks. The
+  packaged Witch overlay rendered 111 frames on the RTX 5050 and closed all
+  workers. Evidence is in `motion-proof/`, `frozen-voice/`, and
+  `frozen-witch.json` under `.local/prototype-0.1.18/`.
+- Upgraded this PC from 0.1.17 to 0.1.18 in place. Inno exited 0 and required
+  no reboot. Windows registered 0.1.18, all 539 installed application files
+  matched the audited bundle, both shortcuts target the updated executable,
+  and the existing profile directory is present. The installed `--doctor`
+  ran with only Windows directories on PATH. See
+  `.local/prototype-0.1.18/host-upgrade.json` and `installed-doctor.json`.
