@@ -33,9 +33,8 @@ prove physical echo rejection.
 `conversation/speech.py` preserves turn, generation, reply part, stage, speech
 and segment identity. It sends the sentence's native emotion and optional
 provider speech emotion, and advances the global sentence index by actual spoken
-sentence count. Scheduling remains sequential: synthesize one sentence, decode
-it, publish one immutable PCM packet, then await its Qt playback result before
-synthesizing the next sentence. A bounded worker queue lets the conversation
+sentence count. The scheduler waits for the Qt playback result of one sentence
+before starting the next synthesis request. A bounded worker queue lets the conversation
 generator continue independently, so playback time does not consume the LLM's
 stream deadlines. Early surface voice can play while deeper text streams. Turn
 completion still waits for the speech scheduler and native playback cleanup.
@@ -43,9 +42,16 @@ completion still waits for the speech scheduler and native playback cleanup.
 `audio/decode.py` uses PyAV on a worker thread. MP3, WAV and Opus in an Ogg
 container resample to 24 kHz mono PCM16. Provider audio is bounded to 8 MiB and
 29.2 seconds of voice, leaving room for two admitted pauses of up to 400 ms within
-the WASAPI segment's 30-second limit. Raw PCM is unsupported until the provider
-contract supplies its sample-rate/layout metadata. Decoded samples supply the
-actual speech rhythm; decoding completion does not acknowledge playback.
+the WASAPI segment's 30-second limit. Buffered providers decode the complete
+sentence and calculate its rhythm before playback.
+
+**Start playback earlier** under **Settings → Voice → Speech synthesis** enables
+progressive playback for Fish Audio. The adapter requests mono PCM16 at 44.1 kHz
+and feeds one bounded Windows playback session for each sentence. Playback can
+start with 120 ms of voice in the buffer. A shorter sentence starts after a
+successful provider finish. Device starvation is recovered from the last
+confirmed device position. The provider must finish successfully before the
+player schedules the trailing pause and acknowledges speech.
 
 `ui/speech_playback.py` owns playback control on Qt's GUI thread through
 `WasapiPcmPlayer`. Device startup, native PCM transfer and process cleanup occur
@@ -56,9 +62,11 @@ revision, the admitted PCM/pause shape, every consumed frame, final device drain
 and native worker cleanup. A provider/decoder result, elapsed time, Qt idle state
 or unverified finished signal cannot substitute for that evidence.
 
-`AvatarPlaybackRelay` forwards the same consumed-PCM clock and prepared rhythm to
-the explicitly selected native avatar. It fences callbacks to the active model
-session and playback token. Avatar completion does not acknowledge audio.
+`AvatarPlaybackRelay` forwards consumed device progress to the explicitly
+selected avatar. Buffered playback uses prepared rhythm. Progressive playback
+measures the level of the PCM the device has consumed and extends the active
+speech cue as frames arrive. In both modes, callbacks are fenced to the active
+model session and playback token. Avatar completion does not acknowledge audio.
 
 Stop, mute and shutdown invalidate pending voice. Failed playback retains its
 native cleanup owners until they stop; uncertain cleanup halts new work. Shared
