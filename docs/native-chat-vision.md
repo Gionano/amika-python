@@ -28,12 +28,13 @@ Typing, Stop, closing chat and source reselection cancel owned inspection work.
 Late replies cannot enter a newer turn or its history. Cancelling an exchange or
 future does not release native/provider owners; new turns remain blocked while
 actual cleanup is pending. Failed cleanup retains those owners and halts vision.
-Closing the last monitor clears passive context and cancels replies that use it.
-Temporary chat inspections retain independent ownership when a monitor closes.
+Closing the monitor keeps chat-owned sources and visual questions running.
+Turning off **Continuous Vision** clears passive context and invalidates replies
+that depend on it. Explicit visual questions still use the enabled sources.
 
 Private reflection also receives admitted current/recent context under a lease
 that preserves the source epoch and original expiry. Late source changes,
-last-monitor closure, typing and expiry invalidate visual decisions and guidance.
+disabling Continuous Vision, typing and expiry invalidate visual decisions and guidance.
 **Visual commentary** is a separate default-off control requiring Voice. It filters
 one source against actual conversation, then uses native TTS for a relevant admitted
 comment. Only acknowledged playback adds an assistant history entry; no synthetic
