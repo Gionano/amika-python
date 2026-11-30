@@ -44,7 +44,7 @@ Deliver one native Windows application: **`Amika Setup.exe` → Penyiapan Amika 
 5. **Port animation, desktop controls, and vision.**  
    Preserve authored pose composition, expression catalogues, animation banks, speech gains, physics weighting, missing-parameter fallbacks, framing, and model-specific wing controls.  
    Implement tray controls, shortcuts and fallbacks, click-through/edit modes, saved monitor bounds, captions, and optional Windows startup.  
-   Replace the monitor with a native window. Preserve independent screen/webcam sessions, scene signatures, freshness, newest-frame scheduling, routing, explicit fresh inspections, and relevant commentary. Closing the last monitor stops continuous sampling and clears visual context; explicit inspections use temporary capture ownership.
+   Replace the monitor with a native window. Preserve independent screen/webcam sessions, scene signatures, freshness, newest-frame scheduling, routing, explicit fresh inspections, and relevant commentary. Chat owns enabled capture across monitor closure. Continuous Vision controls automatic descriptions, and explicit inspections use temporary capture ownership.
 
 6. **Port memory, PAP, and managed installation.**  
    Preserve acknowledged-speech evidence, literal quotations, corrections, shared keyword/vector retrieval, durable jobs, deletion fencing, and explicit rebuild/retry. Reuse the existing Python BGE service.  
