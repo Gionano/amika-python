@@ -1,30 +1,31 @@
 # Native vision monitor and capture
 
-Open **Vision monitor** from chat or the Amika tray icon while Vision is
-enabled. Opening it starts no screen capture, camera discovery or provider
-request. Select a screen region in physical desktop pixels
-and enable **Continuous**, or explicitly choose a camera and enable it. Both
-sources default off in a new session. Images use the saved `vision` provider slot;
-there is no fallback provider or automatic existing-state import.
+Open **Vision monitor** from chat or the Amika tray. Turn on **Camera** to
+use your selected webcam, or **Share screen** to capture the screen region
+shown in physical desktop pixels. You can use either or both. If the saved
+camera is unavailable, choose an available camera in the monitor. Chat
+shows each source as active after Amika receives its first frame.
 
-Each monitor observes one shared session across chats. Screen and webcam have
-independent session/generation identities and native capture owners. Closing one
-monitor preserves another monitor's capture; closing the last monitor cancels
-continuous capture/provider work and immediately clears visual context. Reopening
-within the same chat resumes the selected sources after the previous capture and
-provider owners settle.
+The chat session owns capture. **Close** and the title-bar **×** dismiss
+the monitor while enabled sources keep running. Click the capture status
+in chat to reopen the controls. Turn a source off to release it. Exiting
+Amika releases both devices. Camera, screen and automatic analysis all
+start off on the next launch.
 
-In Setup or **Settings → Vision**, save a default screen region using physical
-desktop coordinates. The monitor loads these values when its screen capture is
-off and a new window opens. The monitor's region fields can override the default
-for that session.
-Saving Vision settings retires existing work before applying the new values.
+**Continuous Vision** enables automatic descriptions for all active sources.
+With it off, capture and local previews continue. An explicit visual
+question or **Inspect now** can still request a fresh description. In
+**Settings → Privacy**, allow each source you intend to use. Automatic
+descriptions and explicit inspections use the configured vision provider.
+A provider error is reported separately from a capture failure.
 
-Use **Find cameras** in Setup or Settings to select and save a preferred camera.
-The monitor resolves that preference when you use **Choose camera**. If the
-saved camera is disconnected, the monitor waits for you to choose an available
-camera before enabling capture controls. The preference matches the exact device
-identity, and capture still needs permission and an explicit action.
+**Apply** saves the preferred camera and screen region for future sessions.
+Source and analysis switches take effect when clicked. Switching off
+Continuous Vision cancels automatic requests and clears passive observations.
+
+Setup and **Settings → Vision** can also set these defaults. They include
+provider and capture settings that require retiring existing work before
+applying the new configuration.
 
 ## Capture and admission
 
@@ -43,7 +44,7 @@ conversion path associated with the observed Windows shutdown hang.
 If Windows removes the selected camera or Qt changes its active device, the
 webcam worker drops any queued frame and shuts down. Other camera arrivals
 leave the selected capture active. After the selected camera returns, refresh
-**Choose camera**, select it, and enable **Continuous** to start a fresh capture.
+**Choose camera**, select it, and enable **Camera** to start a fresh capture.
 
 Native images are limited to 4,096 pixels per dimension and four million pixels.
 Inference and preview JPEGs fit within 1,280 by 720 while preserving aspect ratio.
@@ -130,7 +131,7 @@ underlying region when it was enabled. Changing the region's color reached the
 local fixture provider. Closing the last monitor cleared context and stopped
 capture. Source and packaged runs also verified Witch's GDI exclusion.
 
-The screen evidence covers a single Windows display at device pixel ratio 1.0.
+The November 2026 screen evidence covers a single Windows display at device pixel ratio 1.0.
 Two packaged Vision monitor runs received the expected color change from a
 240 by 120 physical-pixel region while the monitor covered the region. Closing
 it stopped requests. Reopening it resumed the selected region with a new frame.
@@ -150,7 +151,7 @@ in [native chat vision](native-chat-vision.md). Private reflection now receives
 admitted current/recent observations with source and expiry leases. The independent
 default-off **Visual commentary** control requires Voice and uses the saved
 `visionFilter` slot to admit a relevant source-bound moment from actual conversation.
-Typing, source changes, last-monitor closure and expiry fence late decisions and
+Typing, source changes, disabling Continuous Vision and expiry fence late decisions and
 speech. Commentary enters assistant history only after owned playback acknowledgment;
 it creates no synthetic user message or assumed memory evidence. See
 [visual reflection and commentary](native-vision-commentary.md) for its dedicated
