@@ -10,7 +10,7 @@ instructions, memory evidence or proof that an external action was completed.
 Reflection retains the existing automatic-conversation controls and playback
 admission. A requested reflection follows a successfully played reply, including
 its final pause and native device cleanup. Private GUIDE decisions do not speak or
-append user/history entries. Source changes, closing the last monitor, typing and
+append user/history entries. Source changes, disabling Continuous Vision, typing and
 visual expiry cancel or invalidate a pending visual decision. Expired context is
 omitted before provider dispatch; an admitted decision must remain current through
 provider cleanup before publication.
@@ -37,7 +37,7 @@ details must not divert the conversation. A strict JSON decision must explicitly
 return `relevant: true`; malformed, unavailable and failed decisions skip safely.
 
 Accepted commentary uses the saved TTS slot and native speech playback. Typing,
-Stop, mute, source changes, last-monitor closure and expiry invalidate late filter
+Stop, mute, source changes, disabling Continuous Vision and expiry invalidate late filter
 or speech results. A comment adds only an assistant entry after actual consumed
 PCM, final pause and stopped-owner acknowledgment. It creates no synthetic user
 message or assumed memory evidence. Cancellation and failed cleanup cannot count
