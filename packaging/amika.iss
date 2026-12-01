@@ -27,7 +27,7 @@
 #endif
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.1.18"
 #endif
 
 [Setup]
@@ -45,6 +45,7 @@ OutputDir=..\dist-installer
 OutputBaseFilename={#AmikaOutputName}
 Compression=lzma2
 SolidCompression=yes
+SetupIconFile=..\src\amika\ui\icons\icon.ico
 UninstallDisplayIcon={app}\Amika.exe
 WizardStyle=modern
 
