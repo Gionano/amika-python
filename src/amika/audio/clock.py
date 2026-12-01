@@ -45,6 +45,7 @@ class PlaybackClock:
         self.before_frames = 0
         self.after_frames = 0
         self.processed_frames = 0
+        self.progressive = False
         self._generation_ended = False
         self._drained = False
 
@@ -58,6 +59,7 @@ class PlaybackClock:
         voice_frames: int,
         pause_before_ms: float = 0,
         pause_after_ms: float = 0,
+        progressive: bool = False,
     ) -> PlaybackIdentity:
         if self.identity is not None:
             raise RuntimeError("playback is already owned")
@@ -66,10 +68,11 @@ class PlaybackClock:
         if (
             type(sample_rate) is not int
             or type(voice_frames) is not int
+            or type(progressive) is not bool
             or sample_rate <= 0
-            or voice_frames <= 0
+            or voice_frames < (0 if progressive else 1)
         ):
-            raise ValueError("positive PCM length and sample rate are required")
+            raise ValueError("invalid PCM length or sample rate")
         self.generation += 1
         self.identity = PlaybackIdentity(
             turn_id,
@@ -83,6 +86,7 @@ class PlaybackClock:
         self.before_frames = pause_frames(pause_before_ms, sample_rate)
         self.after_frames = pause_frames(pause_after_ms, sample_rate)
         self.processed_frames = 0
+        self.progressive = progressive
         self._generation_ended = False
         self._drained = False
         return self.identity
@@ -103,6 +107,15 @@ class PlaybackClock:
     def current(self, identity: PlaybackIdentity) -> bool:
         return identity == self.identity and identity.mute_revision == self.mute_revision
 
+    def grow(self, identity: PlaybackIdentity, voice_frames: int) -> bool:
+        """Admit the latest cumulative PCM length while the source is still open."""
+        if not self.current(identity) or not self.progressive or self._generation_ended:
+            return False
+        if type(voice_frames) is not int or voice_frames < self.voice_frames:
+            raise ValueError("progressive PCM length moved backwards or is invalid")
+        self.voice_frames = voice_frames
+        return True
+
     def advance(
         self, identity: PlaybackIdentity, processed_frames: int, *, drained: bool = False
     ) -> bool:
@@ -112,12 +125,17 @@ class PlaybackClock:
             raise ValueError("playback frames must be an integer")
         if processed_frames < self.processed_frames:
             raise ValueError("playback clock moved backwards")
+        if self.progressive:
+            sealed = self._generation_ended
+            limit = self.total_frames if sealed else self.before_frames + self.voice_frames
+            if processed_frames > limit or drained and not sealed:
+                raise ValueError("progressive playback progress exceeds admitted PCM or drain")
         self.processed_frames = min(self.total_frames, processed_frames)
         self._drained = self._drained or (drained and self.processed_frames == self.total_frames)
         return True
 
     def generation_ended(self, identity: PlaybackIdentity) -> bool:
-        if not self.current(identity):
+        if not self.current(identity) or self.progressive and not self.voice_frames:
             return False
         self._generation_ended = True
         return True

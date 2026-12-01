@@ -67,3 +67,39 @@ def test_pause_limits_match_reference_and_nan_is_zero():
     assert pause_frames(200, 16000) == 3200
     assert pause_frames(900, 16000) == 6400
     assert pause_frames(float("nan"), 16000) == 0
+
+
+def test_progressive_clock_grows_one_owner_and_requires_final_pause_and_drain():
+    clock = PlaybackClock()
+    token = clock.begin("t", "s", "a", sample_rate=1000, voice_frames=0,
+                        pause_before_ms=50, pause_after_ms=100, progressive=True)
+    assert not clock.generation_ended(token)
+    assert clock.advance(token, 50) and clock.voice_position_seconds == 0
+    assert clock.grow(token, 200)
+    assert clock.advance(token, 250) and clock.voice_position_seconds == .2
+    assert clock.acknowledge(token) is None
+    with pytest.raises(ValueError):
+        clock.advance(token, 251)
+    with pytest.raises(ValueError):
+        clock.advance(token, 250, drained=True)
+    with pytest.raises(ValueError):
+        clock.grow(token, 199)
+    assert clock.grow(token, 500)
+    assert clock.generation_ended(token)
+    assert not clock.grow(token, 600)
+    assert clock.advance(token, 550) and clock.voice_position_seconds == .5
+    assert clock.acknowledge(token) is None
+    assert clock.advance(token, 650, drained=True)
+    assert clock.acknowledge(token).played
+
+
+def test_progressive_growth_cannot_follow_mute_or_change_a_finite_owner():
+    clock = PlaybackClock()
+    progressive = clock.begin("t", "s", "a", sample_rate=1000, voice_frames=200, progressive=True)
+    assert clock.invalidate("muted", muted=True).identity == progressive
+    assert not clock.grow(progressive, 400)
+    finite = clock.begin("t", "s", "a", sample_rate=1000, voice_frames=200)
+    assert not clock.progressive
+    assert not clock.grow(finite, 400)
+    assert not clock.grow(progressive, 400)
+    assert clock.voice_frames == 200 and clock.current(finite)
