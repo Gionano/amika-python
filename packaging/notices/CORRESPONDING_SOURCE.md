@@ -91,3 +91,22 @@ encoders and external GPL codecs (`x264`, `x265`) disabled.
 - **Dynamic relinking:** FFmpeg 8.0.1 shared libraries and `libwinpthread-1` are
   dynamically loaded from `_internal/av.libs/` and may be replaced with
   ABI-compatible builds.
+
+## 4. Mesa llvmpipe 11.2.2 and LLVM 3.6.2
+
+PySide6-Essentials 6.12.0 supplies `_internal/PySide6/opengl32sw.dll` on Windows x64.
+The avatar worker loads a byte-identical copy from `_internal/amika/software-gl/opengl32.dll`
+when using CPU rendering. Both copies have SHA-256
+`18aedc7a4b610f53bcc7b7a5c5ed9293c7e86f030e3273ad54ed3bb1ebd36702`.
+All PE sections match Qt’s archived x64 Mesa 11.2.2 build.
+[Qt Windows binaries](https://download.qt.io/development_releases/prebuilt/llvmpipe/windows/)
+
+The Mesa notice is `_internal/notices/Mesa/Mesa-11.2.2-llvmpipe-LICENSE.txt`.
+It reproduces Qt’s MIT notices for Brian Paul and the Khronos Group and the Boost Software License 1.0
+notice for the C11 threads emulation library. The Mesa 11.2.2 source archive has SHA-256
+`40e148812388ec7c6d7b6657d5a16e2e8dabba8b97ddfceea5197947647bdfb4`.
+[Qt Mesa attribution](https://doc.qt.io/qt-6/qt-attribution-llvmpipe.html) · [Mesa source archive](https://archive.mesa3d.org/older-versions/11.x/11.2.2/mesa-11.2.2.tar.xz)
+
+The driver identifies its compiler as LLVM 3.6.2. Its University of Illinois/NCSA
+license is included as `_internal/notices/Mesa/LLVM-3.6.2-LICENSE.TXT`.
+[LLVM source archive](https://releases.llvm.org/3.6.2/llvm-3.6.2.src.tar.xz) · [LLVM license](https://github.com/llvm/llvm-project/blob/llvmorg-3.6.2/llvm/LICENSE.TXT)
