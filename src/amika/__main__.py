@@ -91,8 +91,9 @@ def _renderer_request(args, parser):
         parser.error("--save-renderer requires an explicit --renderer and --data-dir.")
     if args.renderer is None:
         return None
-    if args.renderer == "legacy":
-        return {"backend": "legacy"}
+    if args.renderer in ("legacy", "software"):
+        from amika.avatar.renderer_selection import compatibility_selection
+        return compatibility_selection(args.renderer)
     if not all(artifacts):
         parser.error("The native renderer requires --core-dll, --core-sha256 and --shader-dir.")
     from amika.avatar.renderer_selection import renderer_selection
@@ -160,6 +161,8 @@ def main(argv=None):
     parser.add_argument("--settings-probe", action="store_true", help="Test persisted native setup/settings with isolated provider and renderer fixtures")
     parser.add_argument("--engine-probe", action="store_true", help="Test native engine review and verified installation with isolated download/hardware fixtures")
     parser.add_argument("--chat", action="store_true", help="Open native chat and asynchronously load settings from an explicit --data-dir")
+    parser.add_argument("--scene-trial", choices=("widgets", "qt-quick"),
+                        help="Open a disposable Witch chat trial; use --report to benchmark it")
     parser.add_argument("--audio-doctor", action="store_true", help="Check native audio APIs without microphone capture")
     parser.add_argument("--display-doctor", action="store_true", help="Read anonymous native monitor geometry and DPI without capturing pixels")
     parser.add_argument("--cubism-audit", action="store_true", help="Inspect public Cubism capability blockers without loading a model")
@@ -168,7 +171,8 @@ def main(argv=None):
     parser.add_argument("--core-dll", type=Path, help="Explicit official Windows x64 Core DLL for the native renderer or rendering check")
     parser.add_argument("--core-sha256", help="Reviewed SHA256 of the selected official Core DLL")
     parser.add_argument("--shader-dir", type=Path, help="Explicit repository-local official Standard shader directory")
-    parser.add_argument("--renderer", choices=("native-core", "legacy"), help="Choose the normal avatar renderer explicitly; otherwise use the saved preference")
+    parser.add_argument("--renderer", choices=("native-core", "legacy", "software"),
+                        help="Choose the avatar renderer explicitly. Use software to draw on the CPU.")
     parser.add_argument("--bank-dir", type=Path, help="Explicit native animation bank folder; no automatic bank discovery")
     parser.add_argument("--avatar-profile", choices=("witch",), help="Witch native model framing profile")
     parser.add_argument("--body-mode", choices=("full", "half"), help="Explicit native body framing mode")
@@ -203,6 +207,29 @@ def main(argv=None):
     parser.add_argument("--remove-prototype-data", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--remove-user-data", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.scene_trial:
+        defaults = vars(parser.parse_args([]))
+        allowed = {"scene_trial", "avatar", "data_dir", "report"}
+        if (not args.avatar or not args.data_dir or getattr(sys, "frozen", False)
+                or any(value != defaults[name] for name, value in vars(args).items()
+                       if name not in allowed)):
+            parser.error("The source trial requires --avatar and --data-dir, with optional --report.")
+        if os.name != "nt" or struct.calcsize("P") != 8 or sys.getwindowsversion().build < 19041:
+            parser.error("The scene trial requires Windows 10 build 19041+ or Windows 11 x64.")
+        # The source trial and its Qt Quick dependencies stay out of the frozen bundle.
+        scene_trial = importlib.import_module('amika.ui.scene_trial')
+        try:
+            model, data, report = scene_trial.prepare_scene_trial(args.avatar, args.data_dir, args.report)
+        except (OSError, ValueError):
+            parser.error("Select a Witch model and new repository .local data and report paths.")
+        result = scene_trial.run_scene_trial(args.scene_trial, model, data, benchmark=report is not None)
+        if report:
+            try:
+                scene_trial.save_trial_report(report, result)
+            except (OSError, ValueError):
+                parser.error("The trial report could not be written.")
+            print(json.dumps(result, allow_nan=False), flush=True)
+        return 0 if result["valid"] else 1
     if args.remove_prototype_data or args.remove_user_data:
         expected_flag = "--remove-prototype-data" if args.remove_prototype_data else "--remove-user-data"
         if (argv != (expected_flag,) or sys.platform != "win32"
@@ -488,10 +515,11 @@ def main(argv=None):
     if args.report and not args.smoke_test and not args.avatar_production_probe:
         parser.error("A report requires --doctor, --audio-doctor, --audio-playback-probe, or --smoke-test.")
     from PySide6.QtCore import QTimer
-    from PySide6.QtGui import QSurfaceFormat
+    from PySide6.QtGui import QIcon, QSurfaceFormat
     from PySide6.QtWidgets import QApplication, QMessageBox
     from amika.core.paths import AppPaths
     from amika.core.process_lifetime import ProcessLifetimeError, ensure_process_lifetime
+    from amika.ui import ICON_DIR
 
     try:
         ensure_process_lifetime()
@@ -528,6 +556,7 @@ def main(argv=None):
     app = QApplication([sys.argv[0]])
     app.setApplicationName("Amika Python Prototype")
     app.setOrganizationName("Amika")
+    app.setWindowIcon(QIcon(str(ICON_DIR / "icon.png")))
     if args.avatar_production_probe:
         from amika.avatar.production_probe import run_production_probe
         try:
@@ -542,6 +571,7 @@ def main(argv=None):
     power = PowerEvents(app)
     session = None
     window = None
+    setup_launch = not (args.chat or args.avatar)
     avatar_tray = None
     avatar_shortcuts = None
     if args.chat:
@@ -577,6 +607,8 @@ def main(argv=None):
             return 1
     completed = False
     smoke_started = False
+    startup_window = None
+    scene_pacing = None
     result = None
 
     def current_avatar_session():
@@ -601,16 +633,38 @@ def main(argv=None):
             return
         completed = True
         try:
-            result = {"gui_started": bool(window and window.isVisible()), "migration_complete": False}
+            display = window
+            chat = getattr(window, "chat_window", None)
+            if chat is not None and not window.isVisible() and chat.isVisible():
+                display = chat
+            result = {"gui_started": bool(display and display.isVisible()), "migration_complete": False}
+            if setup_launch or args.chat:
+                result.update(startup_window=startup_window,
+                              setup_visible=setup_launch and window.isVisible())
             if code is not None:
                 result.update(gui_started=False, code=code)
+            if scene_pacing is not None:
+                result["scene_pacing"] = scene_pacing.report()
             if args.avatar and window is not None:
                 result["avatar"] = window.report()
                 result["gui_started"] = (result["gui_started"] and result["avatar"]["frames"] > 0
                                           and result["avatar"]["error_type"] is None)
-            if args.screenshot and window is not None:
+            active = current_avatar_session()
+            if chat is not None and display is chat and active is not None and chat.scene_binding.session is active:
+                from dataclasses import asdict
+
+                image = active.scene_image()
+                affinity = chat.scene_binding.affinity
+                result.update(scene_target=active.presentation_target,
+                              scene_frame_size=[image.width(), image.height()],
+                              scene_capture_exclusion=asdict(affinity) if affinity else None)
+                if active.window is not None:
+                    result["avatar"] = active.window.report()
+                if active.presentation_target == "scene" and image.isNull():
+                    result.update(gui_started=False, code="SCENE_FRAME_MISSING")
+            if args.screenshot and display is not None and display.isVisible():
                 args.screenshot.parent.mkdir(parents=True, exist_ok=True)
-                if not window.grab().save(str(args.screenshot)):
+                if not display.grab().save(str(args.screenshot)):
                     raise OSError()
         except Exception:
             result = {"gui_started": False, "code": "SMOKE_STORAGE_OR_RENDER", "migration_complete": False}
@@ -618,6 +672,15 @@ def main(argv=None):
             if window is not None:
                 window.close()
             app.exit(0 if result["gui_started"] else 1)
+
+    def start_window_smoke(display):
+        nonlocal scene_pacing
+        scene = getattr(display, "scene", None)
+        if scene is not None:
+            from amika.ui.scene_pacing import ScenePacing
+            scene_pacing = ScenePacing(warmup_ms=1000 if args.smoke_test >= 5000 else 0)
+            scene.painted_frame_observer = scene_pacing.observe
+        QTimer.singleShot(args.smoke_test, finish)
 
     if session is not None:
         def ready(generation):
@@ -642,10 +705,28 @@ def main(argv=None):
         session.load(args.avatar)
         # Bound readiness separately from the render duration being measured.
         QTimer.singleShot(60000 + (args.smoke_test or 0), lambda: finish("AVATAR_TIMEOUT"))
-    else:
+    elif args.chat:
         window.show()
+        startup_window = "chat"
         if args.smoke_test:
-            QTimer.singleShot(args.smoke_test, finish)
+            start_window_smoke(window)
+    else:
+        if args.smoke_test:
+            startup_timer = QTimer(window)
+            startup_timer.setSingleShot(True)
+            startup_timer.timeout.connect(lambda: finish("STARTUP_TIMEOUT"))
+
+            def start_smoke(display):
+                nonlocal startup_window
+                if completed or startup_window is not None or not display.isVisible():
+                    return
+                startup_window = "setup" if display is window else "chat"
+                startup_timer.stop()
+                start_window_smoke(display)
+
+            window.launch_window_ready.connect(start_smoke)
+            startup_timer.start(60000)
+        window.open_from_launcher()
     exit_code = app.exec()
     if avatar_shortcuts is not None:
         avatar_shortcuts.close()
