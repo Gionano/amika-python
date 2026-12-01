@@ -13,6 +13,8 @@ BUNDLED_DISTRIBUTIONS = (
     "pyside6-essentials", "pyside6-pdf", "shiboken6", "typing-extensions", "websockets",
 )
 CODEC_NOTICE_FILES = ("COPYING.LGPLv2.1", "LICENSE.md", "winpthreads-COPYING.txt", "BUILD.json")
+SOFTWARE_OPENGL_PATH = "amika/software-gl/opengl32.dll"
+QT_MESA_SHA256 = "18aedc7a4b610f53bcc7b7a5c5ed9293c7e86f030e3273ad54ed3bb1ebd36702"
 STATIC_NOTICE_FILES = (
     ("packaging/notices/PyOpenGL-3.1.10-LICENSE.txt", "notices/PyOpenGL",
      "d37ec6e00a4f88bf80ec0b7b3b9dbea88534c1c66c2f529dc64c7c02e07a6a1b"),
@@ -26,6 +28,10 @@ STATIC_NOTICE_FILES = (
      "2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af"),
     ("packaging/notices/zlib-1.3.1-LICENSE.txt", "notices/zlib",
      "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243"),
+    ("packaging/notices/Mesa-11.2.2-llvmpipe-LICENSE.txt", "notices/Mesa",
+     "ca4eeeb4f8adc83e5cbef7c0cf802b1321f7fce102a9d8f0af7014822085a108"),
+    ("packaging/notices/LLVM-3.6.2-LICENSE.TXT", "notices/Mesa",
+     "e3bc36440fc927c62d5cc24efeefe225a14d4e34ffeb0c92e430625cce9ee444"),
     ("packaging/notices/CORRESPONDING_SOURCE.md", "notices", None),
 )
 QT_FFMPEG_DLL_SHA256 = {
@@ -133,22 +139,35 @@ def audit(bundle):
     source_root = Path(__file__).resolve().parents[1]
     for source, destination in (("src/amika/memory/embedding/service.py", "assets/managed-runtime/service.py"),
                          ("src/amika/setup/engine_verify.py", "assets/managed-runtime/engine_verify.py"),
+                         ("src/amika/ui/icons/icon.png", "amika/ui/icons/icon.png"),
+                         ("src/amika/ui/icons/tray-icon.png", "amika/ui/icons/tray-icon.png"),
                          ("LICENSE", "LICENSE"),
                          ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md")):
         resource = bundle / "_internal" / destination
         if (not resource.is_file() or hashlib.sha256(resource.read_bytes()).digest()
                 != hashlib.sha256((source_root / source).read_bytes()).digest()):
-            problems.append(f"Authored managed-runtime resource is missing or changed: {destination}")
+            problems.append(f"Bundled resource is missing or changed: {destination}")
     # Cubism resolves these third-party resources relative to its package.
     # Collecting only the .pyd yields an initialized model but no rendered frames.
     shaders = bundle / "_internal" / "live2d" / "FrameworkShaders"
     for name in ("VertShaderSrc.vert", "FragShaderSrc.frag", "FragShaderSrcSetupMask.frag"):
         if not (shaders / name).is_file():
             problems.append(f"Required Cubism shader is missing: {name}")
+    internal = bundle / "_internal"
+    for name in ("PySide6/opengl32sw.dll", SOFTWARE_OPENGL_PATH):
+        library = internal / name
+        if not library.is_file():
+            problems.append(f"Missing software OpenGL library: {name}")
+        else:
+            with library.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != QT_MESA_SHA256:
+                    problems.append(f"Changed software OpenGL library: {name}")
     forbidden_names = {"settings.json", "secrets.dat", "setup-progress.json", "characterCard.json", ".env"}
     for path in bundle.rglob("*"):
         if not path.is_file():
             continue
+        if path.name.casefold() == "opengl32.dll" and path != internal / SOFTWARE_OPENGL_PATH:
+            problems.append(f"Unexpected OpenGL override: {path.relative_to(bundle).as_posix()}")
         if path.name in forbidden_names or path.suffix.lower() in {
                 ".moc3", ".js", ".cjs", ".mjs", ".safetensors", ".gguf", ".ckpt"}:
             problems.append(f"Forbidden distribution file: {path.relative_to(bundle).as_posix()}")

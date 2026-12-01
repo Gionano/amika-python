@@ -28,6 +28,8 @@ def _make_synthetic_bundle(root: Path, check_bundle, monkeypatch) -> Path:
         ("assets/managed-engines.json", "assets/managed-engines.json"),
         ("src/amika/memory/embedding/service.py", "assets/managed-runtime/service.py"),
         ("src/amika/setup/engine_verify.py", "assets/managed-runtime/engine_verify.py"),
+        ("src/amika/ui/icons/icon.png", "amika/ui/icons/icon.png"),
+        ("src/amika/ui/icons/tray-icon.png", "amika/ui/icons/tray-icon.png"),
         ("LICENSE", "LICENSE"),
         ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"),
     ):
@@ -49,6 +51,10 @@ def _make_synthetic_bundle(root: Path, check_bundle, monkeypatch) -> Path:
         _write(internal / "PySide6" / dll_name, payload)
         fake_qt_hashes[dll_name] = hashlib.sha256(payload).hexdigest()
     monkeypatch.setattr(check_bundle, "QT_FFMPEG_DLL_SHA256", fake_qt_hashes)
+    software_gl = b"fixture Mesa library"
+    for name in ("PySide6/opengl32sw.dll", check_bundle.SOFTWARE_OPENGL_PATH):
+        _write(internal / name, software_gl)
+    monkeypatch.setattr(check_bundle, "QT_MESA_SHA256", hashlib.sha256(software_gl).hexdigest())
     return bundle
 
 
@@ -85,6 +91,30 @@ def test_audit_accepts_valid_notices_and_rejects_tampering(tmp_path, monkeypatch
     qt_avcodec = bundle / "_internal/PySide6/avcodec-63.dll"
     qt_avcodec.write_bytes(b"drifted-dll")
     assert any("PySide6/avcodec-63.dll" in msg for msg in check_bundle.audit(bundle))
+
+
+def test_audit_flags_missing_or_changed_desktop_icons(tmp_path, monkeypatch):
+    check_bundle = _load_check_bundle()
+    bundle = _make_synthetic_bundle(tmp_path, check_bundle, monkeypatch)
+    icons = bundle / '_internal/amika/ui/icons'
+    (icons / 'icon.png').unlink(missing_ok=True)
+    _write(icons / 'tray-icon.png', b'not the original tray icon')
+    problems = check_bundle.audit(bundle)
+    for name in ('icon.png', 'tray-icon.png'):
+        assert any(f'amika/ui/icons/{name}' in message for message in problems)
+
+
+def test_cpu_renderer_requires_pinned_library_in_private_directory(tmp_path, monkeypatch):
+    check_bundle = _load_check_bundle()
+    bundle = _make_synthetic_bundle(tmp_path, check_bundle, monkeypatch)
+    internal = bundle / "_internal"
+    (internal / check_bundle.SOFTWARE_OPENGL_PATH).unlink()
+    (internal / "PySide6/opengl32sw.dll").write_bytes(b"changed Mesa library")
+    (internal / "opengl32.dll").write_bytes(b"would shadow the hardware renderer")
+    problems = check_bundle.audit(bundle)
+    assert f"Missing software OpenGL library: {check_bundle.SOFTWARE_OPENGL_PATH}" in problems
+    assert "Changed software OpenGL library: PySide6/opengl32sw.dll" in problems
+    assert "Unexpected OpenGL override: _internal/opengl32.dll" in problems
 
 
 def test_release_gate_blocks_unapproved_manifest_and_accepts_approved_assets(tmp_path, monkeypatch):
