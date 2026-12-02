@@ -196,6 +196,18 @@ def test_mouth_exponential_response_is_frame_rate_independent_for_constant_targe
     assert two.apply(values, catalogue, 1, .1) == pytest.approx(expected)
 
 
+def test_scalar_mouth_samples_ease_between_target_updates_at_different_frame_rates():
+    one, two = MouthController(None), MouthController(None)
+    first = two.sample(1, 1 / 120)
+    second = two.sample(1, 1 / 120)
+    assert 0 < first < second < 1
+    assert first == pytest.approx(1 - math.exp(-14 / 120))
+    assert second == pytest.approx(one.sample(1, 1 / 60))
+    released = two.sample(0, 1 / 60)
+    assert released == pytest.approx(second * math.exp(-14 / 60))
+    assert 0 < released < second
+
+
 @pytest.mark.parametrize("level, expected", [(-.5, 0), (2, 1 - math.exp(-1.4))])
 def test_mouth_clips_audio_level_to_unit_interval(level, expected):
     values, catalogue = frame()

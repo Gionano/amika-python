@@ -307,12 +307,16 @@ class MouthController:
     def smoothed(self):
         return self._smoothed
 
-    def apply(self, values, catalogue, level, delta):
-        result, bounds = _frame(values, catalogue)
+    def sample(self, level, delta) -> float:
+        """Advance normalized amplitude without composing a parameter frame."""
         level = min(1.0, max(0.0, _number(level, "Mouth level")))
         delta = _delta(delta)
-        value = self._smoothed + (level - self._smoothed) * (1 - math.exp(-self.smoothing * delta))
+        self._smoothed += (level - self._smoothed) * (1 - math.exp(-self.smoothing * delta))
+        return self._smoothed
+
+    def apply(self, values, catalogue, level, delta):
+        result, bounds = _frame(values, catalogue)
+        value = self.sample(level, delta)
         if self.parameter_id in bounds:
             result[self.parameter_id] = bounds[self.parameter_id].clamp(value)
-        self._smoothed = value
         return result
