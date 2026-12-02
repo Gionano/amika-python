@@ -5,7 +5,9 @@ import threading
 import time
 from dataclasses import dataclass
 
-from .wasapi import RenderSnapshot, WasapiError, render_segment, validate_pcm
+from .progressive_pcm import ProgressivePcmFeed
+from .wasapi import (MAX_SECONDS, ProgressiveRenderSnapshot, RenderSnapshot, WasapiError,
+                     render_progressive, render_segment, validate_pcm)
 from amika.core.process_lifetime import ProcessLifetimeError, ensure_process_lifetime
 
 
@@ -13,17 +15,15 @@ from amika.core.process_lifetime import ProcessLifetimeError, ensure_process_lif
 class PlaybackOutcome:
     played: bool
     reason: str
-    snapshot: RenderSnapshot | None = None
+    snapshot: RenderSnapshot | ProgressiveRenderSnapshot | None = None
     hresult: int | None = None
 
 
-def _render(connection, pcm, sample_rate, channels, cancelled):
+def _render(connection, renderer, arguments, cancelled):
     """Spawn entrypoint. Only this process constructs COM audio objects."""
     try:
-        snapshot = render_segment(
-            pcm, sample_rate, channels, cancelled,
-            lambda value: connection.send(("position", value)),
-        )
+        snapshot = renderer(*arguments, cancelled,
+                            lambda value: connection.send(("position", value)))
         outcome = PlaybackOutcome(True, "played", snapshot)
     except WasapiError as error:
         outcome = PlaybackOutcome(False, error.code, hresult=error.hresult)
@@ -66,22 +66,28 @@ class WasapiWorker:
     for after the GUI event loop exits, when a bounded join is appropriate.
     """
 
+    _feed = None
+
     def __init__(self, pcm: bytes, sample_rate: int, channels: int = 1):
         frames = validate_pcm(pcm, sample_rate, channels)
-        self.latest: RenderSnapshot | None = None
+        self._start(render_segment, (pcm, sample_rate, channels), frames / sample_rate + 8,
+                    RenderSnapshot)
+
+    def _start(self, renderer, arguments, timeout, snapshot_type):
+        self.latest: RenderSnapshot | ProgressiveRenderSnapshot | None = None
         self.result: PlaybackOutcome | None = None
         self.stopped = False
         self._process = None
         self._native_cancelled = None
         self.cancelled = threading.Event()
-        self.deadline = time.monotonic() + frames / sample_rate + 8
+        self.deadline = time.monotonic() + timeout
         self.thread = threading.Thread(
-            target=self._control, args=(pcm, sample_rate, channels),
+            target=self._control, args=(renderer, arguments, snapshot_type),
             name="amika-wasapi-controller", daemon=False,
         )
         self.thread.start()
 
-    def _control(self, pcm, sample_rate, channels):
+    def _control(self, renderer, arguments, snapshot_type):
         process = receiver = sender = native_cancelled = None
         started = False
         outcome = None
@@ -98,7 +104,7 @@ class WasapiWorker:
             native_cancelled = context.Event()
             self._native_cancelled = native_cancelled
             process = context.Process(
-                target=_render, args=(sender, pcm, sample_rate, channels, native_cancelled),
+                target=_render, args=(sender, renderer, arguments, native_cancelled),
                 name="amika-wasapi", daemon=True,
             )
             self._process = process
@@ -117,7 +123,7 @@ class WasapiWorker:
                 message = _read_message(receiver, 0.01) if pipe_open else None
                 if message is not None:
                     kind, value = message
-                    if kind == "position" and isinstance(value, RenderSnapshot):
+                    if kind == "position" and type(value) is snapshot_type:
                         self.latest = value
                     elif kind == "result" and isinstance(value, PlaybackOutcome):
                         candidate = value
@@ -135,7 +141,7 @@ class WasapiWorker:
                         if message is None or message[0] == "eof":
                             break
                         kind, value = message
-                        if kind == "position" and isinstance(value, RenderSnapshot):
+                        if kind == "position" and type(value) is snapshot_type:
                             self.latest = value
                         elif kind == "result" and isinstance(value, PlaybackOutcome):
                             candidate = value
@@ -168,11 +174,20 @@ class WasapiWorker:
                     connection.close()
             if self.cancelled.is_set():
                 outcome = PlaybackOutcome(False, "cancelled")
+            if self._feed is not None and self.stopped:
+                if outcome is None or not outcome.played:
+                    self._feed.cancel()
+                try:
+                    self._feed.compact()
+                except (MemoryError, ValueError):
+                    outcome = PlaybackOutcome(False, "playback_cleanup_failed")
             # A success is visible only after COM cleanup and process exit.
             self.result = outcome or PlaybackOutcome(False, "playback_worker_failed")
 
     def cancel(self):
         self.cancelled.set()
+        if self._feed is not None:
+            self._feed.cancel()
 
     def close(self, timeout: float = 2.0) -> bool:
         self.cancel()
@@ -187,6 +202,22 @@ class WasapiWorker:
                 if self.stopped:
                     self._process.close()
                     self._process = None
+                    if self._feed is not None:
+                        self._feed.compact()
             except (OSError, ValueError):
                 return False
         return self.stopped
+
+
+class WasapiStreamWorker(WasapiWorker):
+    """One owned endpoint for a bounded, progressively supplied sentence."""
+
+    def __init__(self, feed, before_frames, after_frames):
+        if type(feed) is not ProgressivePcmFeed or any(
+            type(pause) is not int or not 0 <= pause <= round(feed.sample_rate * .4)
+            for pause in (before_frames, after_frames)
+        ):
+            raise ValueError("A PCM feed and bounded pause frames are required")
+        self._feed = feed
+        self._start(render_progressive, (feed, before_frames, after_frames),
+                    2 * MAX_SECONDS + 8, ProgressiveRenderSnapshot)
