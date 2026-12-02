@@ -12,7 +12,7 @@ from threading import current_thread
 import time
 
 from OpenGL import GL
-from PySide6.QtCore import QTimer, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QOpenGLContext, QPainter, QSurfaceFormat
 from .overlay_editor import EditableOverlay
 
@@ -43,7 +43,7 @@ def _clock_value(value):
 class CoreFrameDriver:
     """One owned animation clock, independent of repaint and device position."""
 
-    def __init__(self, controller, *, clock=time.monotonic, inputs=None, observer=None):
+    def __init__(self, controller, *, clock=time.perf_counter, inputs=None, observer=None):
         if not callable(clock) or (inputs is not None and not callable(inputs)):
             raise CoreWindowError("Frame clocks and inputs require callables.")
         if observer is not None and not callable(observer):
@@ -101,7 +101,7 @@ class CoreAvatarOverlay(EditableOverlay):
     def __init__(self, lease, *, dll, sha256, shaders, bank_bundle=None,
                  symbol_sources=None, model_session=1, prototype_motion=False,
                  framing_options=None, capture_exclusion=True, animation_seed=None,
-                 frame_clock=time.monotonic):
+                 frame_clock=time.perf_counter):
         if type(model_session) is not int or not 1 <= model_session <= 0x7fffffff:
             raise ValueError("A positive model session is required.")
         if type(prototype_motion) is not bool or type(capture_exclusion) is not bool:
@@ -179,8 +179,6 @@ class CoreAvatarOverlay(EditableOverlay):
         self._core_version = 0
         self._authored_evaluations = 0
         self._rest_evaluations = 0
-        self._timer = QTimer(self)
-        self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
         self.capture_status = {"requested": False, "applied": False,
             "physical_capture_verified": False}
@@ -363,7 +361,7 @@ class CoreAvatarOverlay(EditableOverlay):
                 "physics": {name: frame.parameters[name] for name in self._physics_outputs[:12]
                     if name in frame.parameters}})
 
-    def _tick(self):
+    def _tick(self, *, request_repaint=True):
         if self._closing or self.render_error or self._driver is None:
             return
         try:
@@ -373,9 +371,16 @@ class CoreAvatarOverlay(EditableOverlay):
                 return
             if self._driver.advance() is not None:
                 self._frame_pending = True
-                self.update()
+                if request_repaint:
+                    self.update()
         except Exception as error:
             self._fail(error)
+
+    def grab_scene_frame(self):
+        # grabFramebuffer paints synchronously. Evaluate the next Core pose
+        # once and let that paint dispatch its animation notifications.
+        self._tick(request_repaint=False)
+        return super().grab_scene_frame()
 
     def paintGL(self):
         if self.render_error or self.renderer is None or self._driver is None:
@@ -414,7 +419,7 @@ class CoreAvatarOverlay(EditableOverlay):
             if self._expression_state.get("evaluated_generation") == frame.generation:
                 self._expression_state["presented"] = True
             if frame.generation != self._last_painted_generation:
-                stamp = time.monotonic()
+                stamp = time.perf_counter()
                 if self._render_started is None:
                     self._render_started = stamp
                 self._last_painted_generation = frame.generation
@@ -518,14 +523,15 @@ class CoreAvatarOverlay(EditableOverlay):
     def handle_playback_event(self, event, *, wall_time=None):
         if self._playback is None or self._driver is None or self.render_error or self._closing:
             raise RuntimeError("The native model is not ready.")
-        wall_time = (time.monotonic() - self._driver._origin) if wall_time is None else wall_time
+        if wall_time is None:
+            wall_time = self._driver.clock() - self._driver._origin
         accepted = self._playback.handle(event, wall_time=wall_time)
         if accepted:
             self._playback_event_count += 1
         return accepted
 
     def report(self):
-        endpoint = time.monotonic() if self._render_stopped is None else self._render_stopped
+        endpoint = time.perf_counter() if self._render_stopped is None else self._render_stopped
         elapsed = (0. if self._render_started is None else
             max(0., endpoint - self._render_started))
         return {"frames": self.frame_count, "total_frames": self.total_frame_count,
@@ -596,7 +602,7 @@ class CoreAvatarOverlay(EditableOverlay):
     def _dispose_native(self):
         self._timer.stop()
         if self._render_stopped is None:
-            self._render_stopped = time.monotonic()
+            self._render_stopped = time.perf_counter()
         self._playback_sample = {**self._playback_sample, "speaking": False, "mouth_level": 0.}
         if self._driver is not None:
             self._authored_evaluations = self._driver.evaluations
@@ -610,7 +616,7 @@ class CoreAvatarOverlay(EditableOverlay):
         if self._playback is not None:
             try:
                 wall = 0 if self._driver is None or self._driver._origin is None else max(
-                    self._driver.wall_time, time.monotonic() - self._driver._origin)
+                    self._driver.wall_time, self._driver.clock() - self._driver._origin)
                 self._playback.close(wall_time=wall)
                 self._playback = None
             except Exception as error:

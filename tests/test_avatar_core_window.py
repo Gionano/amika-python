@@ -304,7 +304,7 @@ def test_unique_fps_includes_stalls_and_freezes_when_rendering_stops(window, mon
     value.initializeGL()
     value._timer.stop()
     stamp = [10.]
-    monkeypatch.setattr("amika.avatar.core_window.time.monotonic", lambda: stamp[0])
+    monkeypatch.setattr("amika.avatar.core_window.time.perf_counter", lambda: stamp[0])
     value.paintGL()
     value._driver.clock = lambda: value._driver._previous + .016
     value._tick()
@@ -596,6 +596,7 @@ def test_consumed_playback_drives_admitted_bank_comics_and_paint_reuses_state(wi
     value = window.window
     value._bank_bundle = fixture_bank()
     value._symbol_sources = {"happy": b'<svg width="128" height="128"><circle r="2"/></svg>'}
+    value._frame_clock = lambda: 5.
     window.model.parameter_catalogue["ParamMouthOpenY"] = ParameterRange(0, 1, 0)
     window.model.values["ParamMouthOpenY"] = 0
     value.initializeGL()
@@ -611,7 +612,7 @@ def test_consumed_playback_drives_admitted_bank_comics_and_paint_reuses_state(wi
     cue = {"emotion": "senang", "rhythm": {"step": .02, "envelope": [.8] * 50,
         "events": [{"time": .1, "kind": "onset", "strength": .8}]}}
     begin = playback_event("begin", clock, token, model_session=1, sequence=1, cue=cue)
-    assert value.handle_playback_event(begin, wall_time=value._driver.wall_time)
+    assert value.handle_playback_event(begin)
     value._driver.clock = lambda: value._driver._previous + .02
     value._tick()
     assert value._comic_events == 0
