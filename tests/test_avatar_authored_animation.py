@@ -9,7 +9,6 @@ from amika.avatar.authored_animation import AuthoredAnimation
 from amika.avatar.native_animation import AnimationController, AnimationError
 from amika.avatar.native_expression import parse_expression
 from amika.avatar.native_motion import ParameterRange, parse_motion
-from amika.avatar.expression_map import EMOTION_MAP
 from amika.avatar.emotion_banks import BANK_MAPPING, EmotionBankController, parse_emotion_bundle
 from amika.audio.clock import PlaybackClock
 from amika.avatar.playback_motion import PlaybackMotionBridge
@@ -220,12 +219,13 @@ def test_wrong_model_catalogue_cannot_be_attached():
         AnimationController(Core(), authored=authored)
 
 
-def test_speech_emotion_selects_explicit_expression_then_neutral_clears_it():
+@pytest.mark.parametrize("name", ["bright-smile", "星星眼"])
+def test_speech_emotion_selects_explicit_expression_then_neutral_clears_it(name):
     core = Core()
     expression = parse_expression({"FadeInTime": 0, "Parameters": [
         {"Id": "ParamEyeLOpen", "Value": .3, "Blend": "Overwrite"}]}, core.parameter_catalogue)
     authored = AuthoredAnimation(core.parameter_catalogue, seed=1,
-        expression_assets={EMOTION_MAP["senang"]["expression"]: expression})
+        expression_assets={name: expression})
     controller = AnimationController(core, authored=authored)
     authored.speech.queue(cue())
     assert controller.evaluate(.1, .1).parameters["ParamEyeLOpen"] == pytest.approx(.3)

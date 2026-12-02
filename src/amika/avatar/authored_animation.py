@@ -13,7 +13,7 @@ from types import MappingProxyType
 from .authored_catalogue import prepare_authored_catalogue
 from .authored_parameters import apply_motion_offsets, resolve_model_capabilities
 from .body_motion import BodyMotionController, apply_idle_physics_body_offsets
-from .expression_map import resolve_emotion
+from .expression_map import resolve_expression
 from .face_motion import BlinkController, BreathController, MouthController, prepare_face_catalogue
 from .idle_motion import IDLE_MOTION_BANK, IdleClip, IdleMotionController, compose_idle_pose
 from .speech_motion import SpeechMotionController
@@ -135,7 +135,7 @@ class AuthoredAnimation:
         elif self._bank_was_enabled or ((speech["active"] or self._speech_was_active)
                 and self.current_emotion != speech["emotion"]):
             self.current_emotion = speech["emotion"]
-            name = resolve_emotion(self.current_emotion)["expression"]
+            name = resolve_expression(self.current_emotion, self.expression_assets)
             asset = self.expression_assets.get(name)
             if asset is None:
                 controller.stop(now)
