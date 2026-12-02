@@ -13,6 +13,7 @@ from pathlib import Path, PureWindowsPath
 import posixpath
 import re
 import stat
+import sys
 import time
 
 from .file_worker import (
@@ -213,9 +214,11 @@ def _decode_result(payload, digest):
 def _run_preflight(channel):
     """Spawn target: no native diagnostics or asset contents leave this child."""
     try:
-        with open(os.devnull, "w") as sink:
-            os.dup2(sink.fileno(), 1)
-            os.dup2(sink.fileno(), 2)
+        sink = open(os.devnull, "w", encoding="utf-8")
+        os.dup2(sink.fileno(), 1)
+        os.dup2(sink.fileno(), 2)
+        sys.stdout = sink
+        sys.stderr = sink
         if os.name == "nt":
             import ctypes
             ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
