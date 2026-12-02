@@ -2,22 +2,41 @@ import pytest
 
 from amika.avatar.expression_map import (
     COSTUME_TOGGLES, EMOTION_MAP, INTENSITY_MULTIPLIER, VALID_EMOTIONS, expression_selection,
-    resolve_emotion,
+    resolve_emotion, resolve_expression,
 )
 
 
 def test_original_thirteen_tones_have_independent_expression_intensity_mapping():
     assert len(VALID_EMOTIONS) == 13
     assert set(VALID_EMOTIONS) == set(EMOTION_MAP)
-    assert EMOTION_MAP["senang"] == {"expression": "星星眼", "intensity": "tinggi"}
-    assert EMOTION_MAP["kagum"] == EMOTION_MAP["senang"]
-    assert EMOTION_MAP["netral"]["expression"] is None
+    expected = {
+        "senang": ("bright-smile", "tinggi"), "terkejut": ("wide-eyes", "tinggi"),
+        "marah": ("furrowed-brows", "tinggi"), "bingung": ("small-frown", "sedang"),
+        "jengkel": ("cheek-puff", "sedang"), "malu": ("shy-glance", "rendah"),
+        "kesal": ("small-frown", "rendah"), "sedih": ("sad-eyes", "rendah"),
+        "kagum": ("star-eyes", "tinggi"), "sayang": ("heart-eyes", "sedang"),
+        "jahil": ("tongue-tease", "tinggi"), "penasaran": ("side-smile", "sedang"),
+        "netral": (None, "sedang"),
+    }
+    assert EMOTION_MAP == {tone: {"expression": name, "intensity": intensity}
+        for tone, (name, intensity) in expected.items()}
     assert INTENSITY_MULTIPLIER == {"tinggi": 1.6, "sedang": 1, "rendah": .5}
 
 
 @pytest.mark.parametrize("unknown", [None, {}, "joy", "翅膀", "Sayap", "netral "])
 def test_unknown_or_costume_tone_selects_neutral(unknown):
     assert resolve_emotion(unknown) == EMOTION_MAP["netral"]
+    assert resolve_expression(unknown, ("bright-smile", "neutral", "翅膀")) is None
+
+
+@pytest.mark.parametrize("catalogue,selected", [
+    (("bright-smile", "星星眼"), "bright-smile"),
+    (("星星眼",), "星星眼"),
+    (("Bright-smile", "翅膀", "neutral"), None),
+])
+def test_expression_selection_prefers_an_admitted_sidecar_and_preserves_legacy(catalogue, selected):
+    assert resolve_expression("senang", catalogue) == selected
+    assert resolve_expression("netral", catalogue) is None
 
 
 def test_manual_costume_toggles_never_enter_llm_emotion_vocabulary():
