@@ -2,18 +2,17 @@
 
 import ctypes
 from ctypes import wintypes
-import math
 from pathlib import Path
 import sys
 import time
 
-from OpenGL.GL import GL_FRAMEBUFFER, glBindFramebuffer, glViewport
-from PySide6.QtCore import QThread, QTimer, Qt, Signal
+from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtGui import QOpenGLContext, QSurfaceFormat
-from .overlay_editor import EditableOverlay
 
-from .binding import CubismModel, import_binding
+from .binding import CubismModel
+from .compatibility_renderer import CompatibilityRenderer
 from .model import ModelDescriptor, ModelValidationError, validate_model
+from .overlay_editor import EditableOverlay
 from .physics import PreparedModel
 
 
@@ -54,18 +53,16 @@ def exclude_from_capture(hwnd: int) -> dict:
             "physical_capture_verified": False}
 
 
-class AvatarOverlay(EditableOverlay):
+class AvatarOverlay(CompatibilityRenderer, EditableOverlay):
     ready = Signal()
     failed = Signal(str)
     lease_released = Signal(object)
     closed = Signal()
-    _active = False  # native binding global SDK/GL lifetime supports one probe
 
     def __init__(self, model_path: str | Path, *, capture_exclusion: bool = True,
-                 prototype_motion: bool = False):
-        self.descriptor = _selected_model(model_path)
-        self._prepared_lease = model_path if isinstance(model_path, PreparedModel) else None
-        super().__init__()
+                 prototype_motion: bool = False, model_session: int = 1):
+        model = model_path if isinstance(model_path, PreparedModel) else _selected_model(model_path)
+        super().__init__(model, prototype_motion=prototype_motion, model_session=model_session)
         self.setWindowTitle("Amika — native avatar prototype")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint |
                             Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
@@ -76,28 +73,12 @@ class AvatarOverlay(EditableOverlay):
         surface.setStencilBufferSize(8)
         surface.setVersion(3, 3)
         surface.setProfile(QSurfaceFormat.OpenGLContextProfile.CompatibilityProfile)
+        # Cubism uses compatibility functions that Intel omits in a forward-compatible context.
+        surface.setOption(QSurfaceFormat.FormatOption.DeprecatedFunctions)
         self.setFormat(surface)
         self.resize(420, 620)
-        self.model = None
-        self.module = None
         self.capture_exclusion = capture_exclusion
-        self.prototype_motion = prototype_motion
-        self.pose: dict[str, float] = {}
-        self.frame_count = 0
-        self.total_frame_count = 0
-        self.model_generation = 0
-        self.switch_failures = 0
-        self.switch_error = None
-        self.resource_cleanup_error = None
-        self.render_error = None
         self.capture_status = {"requested": False, "applied": False}
-        self._started = self._previous = time.monotonic()
-        self._owns_sdk = False
-        self._closing = False
-        self._gl_context = None
-        self._samples = []
-        self._timer = QTimer(self)
-        self._timer.setInterval(16)
         self._timer.timeout.connect(self.update)
 
     def initializeGL(self):
@@ -108,21 +89,13 @@ class AvatarOverlay(EditableOverlay):
             if context is None or not context.isValid():
                 raise RuntimeError("The avatar OpenGL context is unavailable.")
             if context is not self._gl_context:
-                self._gl_context = context
                 context.aboutToBeDestroyed.connect(self._context_about_to_destroy)
-            if AvatarOverlay._active:
-                raise RuntimeError("Close the existing native avatar before opening another.")
-            self.module = import_binding()
-            self.module.enableLog(False)
-            self.module.init()
-            AvatarOverlay._active = self._owns_sdk = True
-            self.module.glInit()
-            self.model = CubismModel(self.descriptor, self.module)
+            self.initialize()
             self.model.resize(round(self.width() * self.devicePixelRatioF()),
                               round(self.height() * self.devicePixelRatioF()))
             if self.capture_exclusion:
                 self.capture_status = exclude_from_capture(int(self.winId()))
-            self._started = self._previous = time.monotonic()
+            self._started = self._previous = time.perf_counter()
             self._timer.start()
             self.ready.emit()
         except Exception as error:
@@ -135,42 +108,20 @@ class AvatarOverlay(EditableOverlay):
             self.model.resize(round(width * ratio), round(height * ratio))
 
     def paintGL(self):
-        if not self.model or self.render_error:
+        if not self.model or self.render_error or self._closing:
             return
         try:
             if not self.check_context(current=True):
                 return
-            now = time.monotonic()
-            elapsed = now - self._started
-            delta = now - self._previous
-            self._previous = now
             ratio = self.devicePixelRatioF()
             width, height = round(self.width() * ratio), round(self.height() * ratio)
-            self.model.resize(width, height)
-            glBindFramebuffer(GL_FRAMEBUFFER, self.defaultFramebufferObject())
-            glViewport(0, 0, width, height)
-            self.module.clearBuffer(0.0, 0.0, 0.0, 0.0)
-            pose = dict(self.pose)
-            if self.prototype_motion:
-                pose["ParamAngleX"] = math.sin(elapsed * 1.8) * 20
-                mouth = max(0.0, math.sin(elapsed * 6.0)) * 0.75
-                for name in self.descriptor.lip_parameters:
-                    pose[name] = mouth
-            self.model.advance(delta, pose)
-            self.frame_count += 1
-            self.total_frame_count += 1
-            if self.frame_count in (1, 30, 60, 120, 180):
-                physics_ids = self.descriptor.physics_outputs[:12]
-                self._samples.append({"frame": self.frame_count,
-                    "mouth": {name: self.model.native.GetParamValueById(name)
-                              for name in self.descriptor.lip_parameters
-                              if name in self.model.parameters},
-                    "physics": {name: self.model.native.GetParamValueById(name)
-                                for name in physics_ids if name in self.model.parameters}})
+            if self.draw(width, height, framebuffer=self.defaultFramebufferObject()):
+                return
         except Exception as error:
             self.render_error = type(error).__name__
-            self._timer.stop()
-            self.failed.emit("The native renderer stopped. See the prototype report.")
+        self._timer.stop()
+        self.failed.emit("context_lost" if self.render_error == "context_lost" else
+                         "The native renderer stopped. See the prototype report.")
 
     def switch_model(self, model_path: str | Path):
         """Replace a model within this window's SDK and GL lifetime.
@@ -191,6 +142,7 @@ class AvatarOverlay(EditableOverlay):
         self._timer.stop()
         candidate = None
         failure = None
+        prepared = model_path if isinstance(model_path, PreparedModel) else None
         try:
             self.makeCurrent()
             context = self.context()
@@ -204,6 +156,7 @@ class AvatarOverlay(EditableOverlay):
             candidate = CubismModel(descriptor, self.module)
             candidate.resize(round(self.width() * self.devicePixelRatioF()),
                              round(self.height() * self.devicePixelRatioF()))
+            motion, playback = self._prepare_playback(candidate, prepared, self._playback.model_session + 1)
         except Exception as error:
             failure = type(error).__name__
             # Release constructor frames/native objects while GL is current.
@@ -221,12 +174,18 @@ class AvatarOverlay(EditableOverlay):
             previous = self.model
             previous_lease = self._prepared_lease
             self.model = candidate
-            self._prepared_lease = model_path if isinstance(model_path, PreparedModel) else None
+            self._try_cleanup(self._close_playback)
+            self._motion = motion
+            self._playback = playback
+            self._playback_event_count = 0
+            self._playback_emotion = "netral"
+            self._playback_expression = self._manual_expression = None
+            self._prepared_lease = prepared
             self.descriptor = descriptor
             self.pose = {}
             self.frame_count = 0
             self._samples = []
-            self._started = time.monotonic()
+            self._started = time.perf_counter()
             self.model_generation += 1
             self.switch_error = None
             try:
@@ -242,7 +201,7 @@ class AvatarOverlay(EditableOverlay):
                     self.lease_released.emit(previous_lease)
         finally:
             self._try_cleanup(self.doneCurrent)
-            self._previous = time.monotonic()
+            self._previous = time.perf_counter()
             if was_running and not self.resource_cleanup_error:
                 self._timer.start()
         if failure:
@@ -250,38 +209,18 @@ class AvatarOverlay(EditableOverlay):
         self.update()
         return self.model_generation
 
-    def set_expression(self, expression: str):
-        if self.model is None:
-            raise RuntimeError("The native model is not ready.")
-        if expression not in self.model.native.GetExpressions():
-            raise ValueError("Expression is not in the selected model catalogue.")
-        self.model.native.SetExpression(expression)
-
     def report(self) -> dict:
-        return {"frames": self.frame_count, "total_frames": self.total_frame_count,
-                "model_generation": self.model_generation,
-                "switch_failures": self.switch_failures, "switch_error_type": self.switch_error,
-                "resource_cleanup_error_type": self.resource_cleanup_error,
-                "error_type": self.render_error,
+        return {**super().report(),
                 "device_pixel_ratio": self.devicePixelRatioF(),
                 "logical_size": [self.width(), self.height()],
                 "framebuffer": int(self.defaultFramebufferObject()),
                 "alpha_buffer_bits": self.format().alphaBufferSize(),
-                "capture_exclusion": self.capture_status,
-                "parameter_count": len(self.model.parameters) if self.model else 0,
-                "drawable_count": len(self.model.native.GetDrawableIds()) if self.model else 0,
-                "expression_count": len(self.model.native.GetExpressions()) if self.model else 0,
-                "motion_groups": self.model.native.GetMotionGroups() if self.model else {},
-                "physics_output_count": len(self.descriptor.physics_outputs),
-                "prepared_body_parameter_count": len(self._prepared_lease.body_parameters)
-                    if self._prepared_lease is not None else 0,
-                "samples": self._samples,
-                "full_animation_parity": False,
-                "multi_monitor_dpi_verified": False}
+                "capture_exclusion": self.capture_status}
 
     def closeEvent(self, event):
         self._closing = True
         self._timer.stop()
+        self._try_cleanup(self._close_playback)
         self._dispose_native()
         super().closeEvent(event)
         if self._prepared_lease is not None and self.model is None:
@@ -317,7 +256,6 @@ class AvatarOverlay(EditableOverlay):
 
     def _dispose_native(self):
         if self._owns_sdk:
-            usable = False
             try:
                 self.makeCurrent()
                 context = self.context()
@@ -325,23 +263,9 @@ class AvatarOverlay(EditableOverlay):
                         or QOpenGLContext.currentContext() != context):
                     self.resource_cleanup_error = self.resource_cleanup_error or "ContextUnavailable"
                     return
-                usable = True
-                if self.model:
-                    self._try_cleanup(self.model.close)
-                    self.model = None  # native destructor still has its GL context
-                self._try_cleanup(self.module.glRelease)
-                self._try_cleanup(self.module.dispose)
+                self._release_native()
             except Exception as error:
                 self.resource_cleanup_error = type(error).__name__
                 error.__traceback__ = None
             finally:
                 self._try_cleanup(self.doneCurrent)
-                if usable:
-                    self._owns_sdk = AvatarOverlay._active = False
-
-    def _try_cleanup(self, operation):
-        try:
-            operation()
-        except Exception as error:
-            self.resource_cleanup_error = type(error).__name__
-            error.__traceback__ = None

@@ -1,18 +1,24 @@
-"""Deterministic model-switch ownership checks; these do not render native models."""
+"""Deterministic model-switch and playback checks with fixture models."""
 
+from dataclasses import replace
 import os
 import importlib.util
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 import threading
 
 import pytest
 from PySide6.QtWidgets import QApplication
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QSurfaceFormat
 
+from amika.audio.clock import PlaybackClock
+from amika.avatar import compatibility_renderer
 from amika.avatar import overlay as implementation
+from amika.avatar.binding import Parameter
 from amika.avatar.model import ModelDescriptor, ModelValidationError
+from amika.avatar.playback_events import playback_event
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -46,7 +52,9 @@ def switching(tmp_path, qt_application, monkeypatch):
     class Model:
         def __init__(self, name):
             self.name = name
-            self.native = SimpleNamespace(HasMocConsistencyFromFile=check)
+            self.descriptor = validate(tmp_path / f"{name}.model3.json")
+            self.parameters = {}
+            self.native = SimpleNamespace(HasMocConsistencyFromFile=check, GetMotionGroups=lambda: {})
 
         def resize(self, width, height):
             events.append(f"resize-{self.name}")
@@ -76,6 +84,131 @@ def switching(tmp_path, qt_application, monkeypatch):
     window.close()
 
 
+def test_overlay_requests_compatibility_functions_for_cubism(switching):
+    surface = switching.window.format()
+    assert surface.profile() == QSurfaceFormat.OpenGLContextProfile.CompatibilityProfile
+    assert surface.testOption(QSurfaceFormat.FormatOption.DeprecatedFunctions)
+
+
+@pytest.mark.parametrize(("emotion", "expression", "manual", "muted"), (
+    ("senang", "bright-smile", None, False),
+    ("marah", "furrowed-brows", None, True),
+    ("senang", "bright-smile", "wink", False),
+    ("sayang", None, "wink", False),
+))
+def test_compatibility_face_and_lip_sync_follow_consumed_pcm(switching, monkeypatch, emotion, expression, manual, muted):
+    window = switching.window
+    mouth = "ParamMouthOpenY"
+    window.descriptor = replace(window.descriptor, lip_parameters=(mouth, "MissingMouth"))
+    window.model.parameters = {mouth: Parameter(0, -1., .75, .25)}
+    window._motion, window._playback = window._prepare_playback(window.model, None, 1)
+    window.pose[mouth] = .4
+    poses = []
+    expressions = []
+    window.model.native.GetExpressions = lambda: ["bright-smile", "furrowed-brows", "wink"]
+    window.model.native.SetExpression = expressions.append
+    window.model.native.ResetExpression = lambda: expressions.append(None)
+    if manual is not None:
+        window.set_expression(manual)
+    before_speech = [manual] if manual else []
+    window.model.native.GetParamValueById = lambda name: poses[-1][name]
+
+    def advance(_delta, pose, *, before_physics):
+        poses.append(pose)
+        before_physics(window.model)
+
+    window.model.advance = advance
+    window.module = SimpleNamespace(clearBuffer=lambda *_args: None)
+    monkeypatch.setattr(compatibility_renderer, "glBindFramebuffer", lambda *_args: None)
+    monkeypatch.setattr(compatibility_renderer, "glViewport", lambda *_args: None)
+    now = window._started
+    monkeypatch.setattr(implementation.time, "perf_counter", lambda: now)
+
+    def paint_mouth():
+        nonlocal now
+        now += .02
+        window.paintGL()
+        assert window.render_error is None
+        assert "MissingMouth" not in poses[-1]
+        return poses[-1][mouth]
+
+    clock = PlaybackClock()
+    identity = clock.begin("turn", "speech", "segment", sample_rate=1000,
+                           voice_frames=1000, pause_before_ms=200, pause_after_ms=200)
+    cue = {"emotion": emotion, "stage": "surface", "partId": "one", "register": "warm",
+           "rhythm": {"step": .02, "envelope": [.8] * 50, "events": []}}
+
+    def deliver(operation, sequence, *, session=1, **kwargs):
+        event = playback_event(operation, clock, identity, model_session=session, sequence=sequence, **kwargs)
+        return window.handle_playback_event(event)
+
+    assert paint_mouth() == .4
+    assert deliver("begin", 1, cue=cue)
+    assert paint_mouth() == .25
+    assert clock.advance(identity, 200)
+    assert deliver("position", 2)
+    assert paint_mouth() == .25
+    assert clock.advance(identity, 450)
+    assert not deliver("position", 3, session=2)
+    assert paint_mouth() == .25
+    assert expressions == before_speech
+    assert window._motion.speech.cues == ()
+    assert deliver("position", 3)
+    assert paint_mouth() == pytest.approx(.25 + .4 * (1 - math.exp(-14 * .02)))
+    eased = paint_mouth()
+    assert eased == pytest.approx(.25 + .4 * (1 - math.exp(-14 * .04)))
+    assert expressions == before_speech + ([expression] if expression else [])
+    assert window._playback_sample.voice_position == .25
+    assert window._playback_sample.speaking
+    assert window._motion.speech.cues[0]["emotion"] == emotion
+
+    if muted:
+        result = clock.invalidate("muted", muted=True)
+    else:
+        assert clock.generation_ended(identity)
+        assert clock.advance(identity, clock.total_frames, drained=True)
+        result = clock.acknowledge(identity)
+    assert deliver("finish", 4, result=result)
+    if muted:
+        assert paint_mouth() == .4
+    else:
+        assert .25 < paint_mouth() < eased
+        for _ in range(30):
+            settled = paint_mouth()
+        assert settled == .4
+    assert window._motion.speech.cues == ()
+    assert window._playback_sample.mouth_level == 0.
+    assert not window._playback_sample.speaking
+    assert window._playback_event_count == 4
+    assert expressions == before_speech + ([expression, manual] if expression else [])
+
+
+def test_compatibility_renderer_draws_physical_viewport_with_an_independent_projection(
+        switching, monkeypatch):
+    cleared = []
+    renderer = compatibility_renderer.CompatibilityRenderer(switching.window.descriptor)
+    renderer.model = switching.old
+    renderer._gl_context = switching.context
+    renderer.module = SimpleNamespace(clearBuffer=lambda *color: cleared.append(color))
+    renderer.model.resize = lambda *size: switching.events.append(size)
+    renderer.model.advance = lambda *_args, **_kwargs: None
+    monkeypatch.setattr(compatibility_renderer, "glBindFramebuffer",
+                        lambda target, framebuffer: switching.events.append((target, framebuffer)))
+    monkeypatch.setattr(compatibility_renderer, "glViewport",
+                        lambda *bounds: switching.events.append(bounds))
+
+    assert renderer.draw(1200, 1800, framebuffer=42, projection_size=(690, 1024))
+    assert switching.events == [(690, 1024), (compatibility_renderer.GL_FRAMEBUFFER, 42),
+                                (0, 0, 1200, 1800)]
+    assert cleared == [(0.0, 0.0, 0.0, 0.0)]
+    assert renderer.frame_count == 1
+
+    renderer._gl_context = SimpleNamespace(isValid=lambda: True)
+    assert not renderer.draw(1200, 1800, framebuffer=42)
+    assert renderer.render_error == "context_lost"
+    assert renderer.frame_count == 1
+
+
 def test_successful_switch_retires_old_resources_on_current_context(switching):
     case = switching
     assert case.window.switch_model(case.path) == 1
@@ -84,6 +217,8 @@ def test_successful_switch_retires_old_resources_on_current_context(switching):
     assert case.window.pose == {}
     assert case.window.frame_count == 0
     assert case.window.total_frame_count == 42
+    assert case.window._playback.model_session == 2
+    assert case.window._playback.bridge.speech is case.window._motion.speech
     assert case.window._samples == []
     assert case.window._timer.isActive()
     assert case.events == ["make-current", "consistency", "load-candidate", "resize-candidate",
