@@ -352,6 +352,8 @@ def _cue(cue):
         result[name] = value
     emotion = cue.get("emotion")
     result["emotion"] = emotion if type(emotion) is str and emotion in BANK_MAPPING else "netral"
+    if cue.get("progressive") is True:
+        result["progressive"] = True
     return result
 
 
@@ -521,10 +523,16 @@ class EmotionBankController:
         dt = 0 if voiced and time == self.last_audio_time else min(delta, .1)
         self.last_audio_time, self.clock = time, self.clock + dt
         event = None
-        if cue is not None and (not self.active_cue or cue["id"] != self.active_cue["id"]):
-            self.select(cue["emotion"], time)
+        previous = self.active_cue
+        if cue is not None and (previous is None or cue["id"] != previous["id"]):
+            continuation = (previous is not None and cue.get("progressive")
+                and previous.get("progressive") and previous["endAt"] == cue["startAt"]
+                and all(cue[field] == previous[field] for field in ("speechId", "segmentId",
+                    "stage", "partId", "emotion")))
+            if not continuation:
+                self.select(cue["emotion"], time)
+                event = {**cue, "emotion": self.emotion, "bankId": BANK_MAPPING[self.emotion]}
             self.active_cue = cue
-            event = {**cue, "emotion": self.emotion, "bankId": BANK_MAPPING[self.emotion]}
         if cue is not None:
             self.last_end, self.reaction = cue["endAt"], None
         next_start = min((cue["startAt"] for cue in self.cues if cue["startAt"] > time), default=math.inf)

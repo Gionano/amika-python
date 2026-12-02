@@ -6,12 +6,15 @@ import math
 
 import pytest
 
+from amika.audio.clock import PlaybackClock
 from amika.avatar.emotion_banks import (
     BANK_MAPPING, BankBundleError, ComicTimeline, EmotionBankController, EmotionBundle,
     authored_idle_clips, bank_references, cue_identity, is_witch_model,
     parse_emotion_bundle,
 )
 from amika.avatar.native_motion import ParameterRange
+from amika.avatar.playback_events import PlaybackEventMirror, playback_event
+from amika.avatar.speech_motion import SpeechMotionController
 
 
 def fixture_documents():
@@ -241,6 +244,57 @@ def test_same_tone_preserves_motion_until_it_finishes_but_reselects_face():
     second = ctrl.update(.3, .1)
     assert first["event"]["segmentId"] == 1 and second["event"]["segmentId"] == 2
     assert ctrl.motion is motion
+
+
+def test_progressive_reply_keeps_one_bank_selection_when_pcm_stalls_and_refills():
+    bank = controller(random_value=.99)
+    speech = SpeechMotionController(random_source=lambda: .5)
+    mirror = PlaybackEventMirror(speech, bank)
+    clock = PlaybackClock()
+    token = clock.begin("turn", "speech", "sentence", sample_rate=1000, voice_frames=200,
+                        pause_after_ms=100, progressive=True)
+
+    def handle(operation, sequence, wall, **values):
+        event = playback_event(operation, clock, token, model_session=1, sequence=sequence,
+                               progressive=True, **values)
+        assert mirror.handle(event, wall_time=wall)
+
+    def render(wall):
+        sample = mirror.sample(wall_time=wall)
+        speech.update(sample.time, .02)
+        return sample, bank.update(sample.time, .02)
+
+    handle("begin", 1, 0, cue={"emotion": "senang", "stage": "surface", "partId": "one"})
+    clock.advance(token, 100)
+    handle("position", 2, .1, mouth_level=.8)
+    first, cue_started = render(.1)
+    assert first.mouth_level == .8 and cue_started["event"]["emotion"] == "senang"
+    assert bank.expression["id"] == "stars"
+
+    clock.advance(token, 200)
+    handle("position", 3, .2, mouth_level=.8)
+    stalled, held = render(.2)
+    assert stalled.voice_position == .2 and stalled.mouth_level == 0
+    assert held["voiced"] and held["event"] is None
+    assert render(.5) == (stalled, held)
+
+    clock.grow(token, 600)
+    clock.advance(token, 250)
+    handle("position", 4, .6, mouth_level=.7)
+    resumed, continued = render(.6)
+    assert resumed.mouth_level == .7
+    assert continued["voiced"] and continued["event"] is None
+    clock.advance(token, 400)
+    handle("position", 5, .75, mouth_level=.4)
+    render(.75)
+    assert bank.expression["id"] == "smile"
+
+    clock.generation_ended(token)
+    clock.advance(token, 700, drained=True)
+    handle("finish", 6, .95, result=clock.acknowledge(token))
+    finished, settled = render(.95)
+    assert finished.time == .6 and finished.mouth_level == 0
+    assert not settled["voiced"] and settled["event"] is None
 
 
 def test_repeated_acknowledged_audio_timestamp_freezes_voiced_motion():
