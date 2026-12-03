@@ -10,8 +10,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 import math
 from threading import get_ident
+from types import MappingProxyType
 
 from amika.audio.clock import PlaybackClock, PlaybackIdentity, PlaybackResult
+from .speech_motion import MOTION_PROFILES
 
 
 class PlaybackMotionError(ValueError):
@@ -57,16 +59,37 @@ def _pcm(clock):
             or type(clock.mute_revision) is not int or not 0 <= clock.mute_revision <= 0x7fffffff):
         raise PlaybackMotionError("The playback clock counters exceed their limits.")
     rate, frames = clock.sample_rate, clock.voice_frames
+    minimum_frames = 0 if clock.progressive and not clock._generation_ended else 1
     if (type(rate) is not int or not 1 <= rate <= 384000
-            or type(frames) is not int or not 1 <= frames <= rate * 30):
+            or type(frames) is not int or not minimum_frames <= frames <= rate * 30):
         raise PlaybackMotionError("The selected PCM segment exceeds its limits.")
     for count in (clock.before_frames, clock.after_frames):
         if type(count) is not int or not 0 <= count <= round(rate * .4):
             raise PlaybackMotionError("Sentence pauses exceed their limits.")
-    if (type(clock.processed_frames) is not int
-            or not 0 <= clock.processed_frames <= clock.total_frames):
+    frame_limit = clock.total_frames
+    if clock.progressive and not clock._generation_ended:
+        frame_limit -= clock.after_frames
+    if type(clock.processed_frames) is not int or not 0 <= clock.processed_frames <= frame_limit:
         raise PlaybackMotionError("Consumed PCM frames exceed their limits.")
     return frames / rate
+
+
+def progressive_cue(value, identity):
+    """Admit an open stream's stable emotion and part metadata without a duration."""
+    expected = {"turnId": identity.turn_id, "speechId": identity.speech_id,
+                "segmentId": identity.segment_id}
+    metadata = {"emotion", "stage", "partId", "register"}
+    if not isinstance(value, Mapping) or set(value) - (metadata | set(expected)):
+        raise PlaybackMotionError("Progressive cue metadata contains unsupported fields.")
+    if any(key in value and value[key] != item for key, item in expected.items()):
+        raise PlaybackMotionError("Cue metadata differs from its playback owner.")
+    cue = {key: value[key] for key in metadata if key in value}
+    if any(type(item) is not str or not item or len(item) > 2048 or "\0" in item
+           for item in cue.values()):
+        raise PlaybackMotionError("Progressive cue metadata must contain bounded text.")
+    emotion = cue.get("emotion")
+    cue["emotion"] = emotion if emotion in MOTION_PROFILES else "netral"
+    return MappingProxyType(cue)
 
 
 @dataclass(frozen=True)
@@ -89,6 +112,9 @@ class _Segment:
     after: int
     processed: int = 0
     queued: bool = False
+    progressive: bool = False
+    sealed: bool = False
+    cued_frames: int = 0
 
 
 class PlaybackMotionBridge:
@@ -138,7 +164,7 @@ class PlaybackMotionBridge:
         if self._idle_anchor is None:
             return self._timeline
         previous_wall, previous_time = self._idle_anchor
-        return _time(previous_time + wall - previous_wall)
+        return _time(previous_time + (wall - previous_wall))
 
     def _cancel_owned(self):
         if self._segment is None:
@@ -171,13 +197,31 @@ class PlaybackMotionBridge:
                 or identity.generation <= self._highest_generation):
             return False
         duration = _pcm(clock)
+        start = self._idle_time(wall) if self._segment is None else self._timeline
+        if clock.progressive:
+            cue = progressive_cue(cue_metadata, identity)
+        else:
+            cue = self._finite_cue(cue_metadata, identity, start, duration)
+        # All admission is complete before replacing or touching any controller.
+        self._cancel_owned()
+        self._clock = clock
+        self._highest_generation = identity.generation
+        self._timeline = start
+        self._segment = _Segment(identity, cue, start, duration,
+            clock.before_frames, clock.sample_rate, clock.voice_frames, clock.after_frames,
+            progressive=clock.progressive, sealed=clock._generation_ended)
+        self._idle_anchor = None
+        self._wall = wall
+        return True
+
+    @staticmethod
+    def _finite_cue(cue_metadata, identity, start, duration):
         if not isinstance(cue_metadata, Mapping):
             raise PlaybackMotionError("Cue metadata must be a mapping.")
         allowed = {"turnId", "speechId", "segmentId", "stage", "partId", "register",
             "emotion", "rhythm", "startAt", "endAt"}
         if any(type(key) is not str or key not in allowed for key in cue_metadata):
             raise PlaybackMotionError("Cue metadata contains unsupported fields.")
-        start = self._idle_time(wall) if self._segment is None else self._timeline
         end = _time(start + duration)
         expected = {"turnId": identity.turn_id, "speechId": identity.speech_id,
             "segmentId": identity.segment_id, "startAt": start, "endAt": end}
@@ -189,34 +233,48 @@ class PlaybackMotionBridge:
             raise PlaybackMotionError("Cue metadata disagrees with its playback owner.")
         from .speech_motion import SpeechMotionError, validate_speech_cue
         try:
-            cue = validate_speech_cue({**cue_metadata, **expected})
+            return validate_speech_cue({**cue_metadata, **expected})
         except (SpeechMotionError, TypeError, ValueError):
             raise PlaybackMotionError("Cue metadata cannot be admitted.") from None
-        # All admission is complete before replacing or touching any controller.
-        self._cancel_owned()
-        self._clock = clock
-        self._highest_generation = identity.generation
-        self._timeline = start
-        self._segment = _Segment(identity, cue, start, duration,
-            clock.before_frames, clock.sample_rate, clock.voice_frames, clock.after_frames)
-        self._idle_anchor = None
-        self._wall = wall
-        return True
 
-    def _queue(self):
-        segment = self._segment
+    def _queue(self, cue):
         try:
-            if self.speech.queue(segment.cue) is not True:
+            if self.speech is not None and self.speech.queue(cue) is not True:
                 raise PlaybackMotionError("The speech controller rejected its admitted cue.")
-            if self.banks is not None and self.banks.queue(segment.cue) is not True:
+            if self.banks is not None and self.banks.queue(cue) is not True:
                 raise PlaybackMotionError("The bank controller rejected its admitted cue.")
         except Exception:
             self._retired = True
             self._cancel_owned()
             raise PlaybackMotionError("The admitted cue could not be queued atomically.") from None
-        segment.queued = True
 
-    def sample(self, clock, identity=None, *, model_session, wall_time):
+    def _queue_progressive(self, segment, voice_frames):
+        if voice_frames < segment.cued_frames or segment.frames <= segment.cued_frames:
+            return
+        token = segment.identity
+        # Keep emotion and gesture continuity across the published PCM ranges.
+        # Live voice levels schedule gestures as the device consumes these ranges.
+        self._queue({**segment.cue, "turnId": token.turn_id, "speechId": token.speech_id,
+            "segmentId": token.segment_id, "startAt": segment.start + segment.cued_frames / segment.rate,
+            "endAt": segment.start + segment.duration, "progressive": True,
+            "rhythm": {"step": .02, "envelope": (0.,), "events": ()}})
+        segment.cued_frames = segment.frames
+
+    @staticmethod
+    def _reconcile(clock, segment):
+        duration = _pcm(clock)
+        if (clock.progressive != segment.progressive
+                or (clock.before_frames, clock.sample_rate, clock.after_frames)
+                != (segment.before, segment.rate, segment.after)
+                or clock.processed_frames < segment.processed
+                or segment.sealed and not clock._generation_ended
+                or (clock.voice_frames < segment.frames if segment.progressive and not segment.sealed
+                    else clock.voice_frames != segment.frames)):
+            raise PlaybackMotionError("The owned PCM shape or consumed clock changed.")
+        segment.frames, segment.duration = clock.voice_frames, duration
+        segment.sealed = clock._generation_ended
+
+    def sample(self, clock, identity=None, *, model_session, wall_time, queue_cue=True, voice_level=0.):
         """Return consumed progress; callbacks should supply their full token.
 
         A GUI frame may omit ``identity`` to read the current bound owner. A
@@ -246,21 +304,28 @@ class PlaybackMotionBridge:
             self._cancel_owned()
             self._clear(wall)
             return PlaybackMotionSample(self._timeline, 0., False, None)
-        _pcm(clock)
-        if ((clock.before_frames, clock.sample_rate, clock.voice_frames, clock.after_frames)
-                != (segment.before, segment.rate, segment.frames, segment.after)
-                or clock.processed_frames < segment.processed):
-            raise PlaybackMotionError("The owned PCM shape or consumed clock changed.")
+        self._reconcile(clock, segment)
         processed = clock.processed_frames
         voice_frames = min(segment.frames, max(0, processed - segment.before))
         position = voice_frames / segment.rate
-        if voice_frames > 0 and not segment.queued:
-            self._queue()
+        if voice_frames > 0 and queue_cue:
+            if segment.progressive:
+                self._queue_progressive(segment, voice_frames)
+            elif not segment.queued:
+                self._queue(segment.cue)
+                segment.queued = True
         self._timeline = segment.start + position
+        open_stream = segment.progressive and not clock._generation_ended
+        if open_stream and voice_frames == segment.frames and voice_frames > 0:
+            # Hold the pose inside its current cue while waiting for more PCM.
+            # The consumed voice position still reports the exact frame count.
+            self._timeline = math.nextafter(self._timeline, segment.start)
         segment.processed = processed
         self._wall = wall
-        return PlaybackMotionSample(self._timeline, position,
-            0 < voice_frames < segment.frames, segment.identity)
+        speaking = voice_frames > 0 and (voice_frames < segment.frames or open_stream)
+        if speaking and queue_cue and segment.progressive and self.speech is not None:
+            self.speech.observe_progressive_voice(self._timeline, voice_level)
+        return PlaybackMotionSample(self._timeline, position, speaking, segment.identity)
 
     @staticmethod
     def _acknowledged(clock, segment):
@@ -286,6 +351,8 @@ class PlaybackMotionBridge:
             return False
         wall = self._check(wall_time)
         if result.played:
+            if segment.progressive:
+                self._reconcile(clock, segment)
             if result.reason != "played" or not self._acknowledged(clock, segment):
                 return False
             self._timeline = segment.start + segment.duration
