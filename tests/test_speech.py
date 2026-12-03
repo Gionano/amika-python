@@ -14,6 +14,7 @@ from amika.conversation.coordinator import StageError
 from amika.conversation.speech import SpeechPacket, SpeechSession
 from amika.conversation.text_chat import StreamMailbox, chat_command, stream_chat
 from amika.providers import ProviderError
+from amika.providers.tts import FISH_PCM_SAMPLE_RATE, FishAudio
 from test_coordinator import FixtureRegistry, deep, surface
 
 
@@ -75,6 +76,30 @@ class Registry(FixtureRegistry):
 
     async def aclose(self):
         self.registry_closed = True
+
+
+class ProgressiveFish(FishAudio):
+    def __init__(self, prefix, suffix=(), *, wait_for_cancel=False):
+        self._params = {'progressivePlayback': True}
+        self.prefix, self.suffix = prefix, suffix
+        self.wait_for_cancel = wait_for_cancel
+        self.allow_tail = asyncio.Event()
+        self.requests = []
+        self.closed = False
+
+    async def stream(self, request):
+        self.requests.append(request)
+        try:
+            for data in self.prefix:
+                yield {'type': 'audio', 'data': data, 'format': 'pcm', 'sampleRate': FISH_PCM_SAMPLE_RATE}
+            if self.wait_for_cancel:
+                await request['cancel_event'].wait()
+            elif self.suffix:
+                await self.allow_tail.wait()
+                for data in self.suffix:
+                    yield {'type': 'audio', 'data': data, 'format': 'pcm', 'sampleRate': FISH_PCM_SAMPLE_RATE}
+        finally:
+            self.closed = True
 
 
 def session(registry=None):
@@ -140,6 +165,70 @@ def test_generation_finishes_while_device_ack_is_pending_and_turn_stays_owned():
         assert first.cue['stage'] == 'surface' and second.cue['stage'] == 'deep'
         assert [item['text'] for item in registry.voice.requests] == ['First sentence.', 'Second answer.']
         assert registry.registry_closed
+    asyncio.run(run())
+
+
+def test_progressive_fish_publishes_prebuffer_while_tail_is_gated():
+    async def run():
+        prefix = b'\x11\x23' * 5292
+        suffix = b'\x13\x18' * 4000
+        fish = ProgressiveFish((prefix[:-1], prefix[-1:]), (suffix,))
+        owner, mailbox = session(Registry(fish))
+        task = asyncio.create_task(owner.say(sentence()))
+        await ready(lambda: mailbox._audio is not None)
+        packet = mailbox.drain().audio[0]
+        assert packet.sample_rate == FISH_PCM_SAMPLE_RATE and packet.voice_frames == 5292
+        assert fish.requests[0]['progressivePlayback'] is True
+        assert not fish.closed and not packet.feed.sealed and not task.done()
+        assert mailbox.claim_audio(packet)
+        assert not mailbox.audio_result(packet.request_id, True, 'played')
+        fish.allow_tail.set()
+        await ready(lambda: packet.feed.sealed)
+        assert fish.closed and packet.feed.complete_pcm() == prefix + suffix
+        assert not task.done()  # Receipt requires the device, even after provider EOF.
+        assert mailbox.audio_result(packet.request_id, True, 'played')
+        await task
+        result = owner.finish()
+        assert result['played'] and result['playedSegments'] == 1
+    asyncio.run(run())
+
+
+def test_short_progressive_fish_sentence_is_playable_after_a_clean_finish():
+    async def run():
+        pcm = b'\x12\x34' * 800
+        fish = ProgressiveFish((pcm,))
+        owner, mailbox = session(Registry(fish))
+        task = asyncio.create_task(owner.say(sentence()))
+        packet, _ = await acknowledge(mailbox)
+        await task
+        assert packet.feed.sealed and packet.feed.complete_pcm() == pcm
+        assert fish.closed and owner.finish()['played'] is True
+    asyncio.run(run())
+
+
+def test_mute_cancels_an_open_progressive_fish_sentence_and_rejects_ack():
+    async def run():
+        fish = ProgressiveFish((b'\x12\x34' * 5292,), wait_for_cancel=True)
+        owner, mailbox = session(Registry(fish))
+        task = asyncio.create_task(owner.say(sentence()))
+        await ready(lambda: mailbox._audio is not None)
+        packet = mailbox.drain().audio[0]
+        assert mailbox.claim_audio(packet)
+        mailbox.mute_voice()
+        await asyncio.wait_for(task, 1)
+        assert fish.closed and packet.feed.cancelled and not packet.feed.sealed
+        assert not mailbox.audio_result(packet.request_id, True, 'played')
+        assert owner.finish()['reason'] == 'muted'
+    asyncio.run(run())
+
+
+def test_truncated_progressive_fish_pcm_never_generates_a_receipt():
+    async def run():
+        fish = ProgressiveFish((b'\x01\x02\x03',))
+        owner, mailbox = session(Registry(fish))
+        await owner.say(sentence())
+        assert fish.closed and not mailbox.drain().audio
+        assert owner.finish()['reason'] == 'audio_stream_invalid'
     asyncio.run(run())
 
 
