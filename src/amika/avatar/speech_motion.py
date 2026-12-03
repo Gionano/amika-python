@@ -339,6 +339,28 @@ class SpeechMotionController:
             raise SpeechMotionError("Random source must return a value from zero to one.")
         return value
 
+    def _gesture_ready(self, time, last_start, last_end):
+        return time >= last_end + .04 and time - last_start >= max(.75, .95 / self.frequency)
+
+    def _make_gesture(self, emotion, time, kind, strength, body, face, previous_kind):
+        amplitude, pace, weights = MOTION_PROFILES[emotion]
+        adjusted = [0 if gesture == previous_kind else weight * (3 if kind == "pause" and i >= 4 else 1)
+            for i, (gesture, weight) in enumerate(zip(GESTURES, weights))]
+        pick = self._random() * sum(adjusted)
+        chosen = next(i for i, weight in enumerate(adjusted) if weight > 0)
+        for index, weight in enumerate(adjusted):
+            pick -= weight
+            if pick < 0:
+                chosen = index
+                break
+        gesture = GESTURES[chosen]
+        duration = _clamp((.95 + self._random() * .6) / pace, .9, 1.9)
+        side = -1 if self._random() < .5 else 1
+        amount = amplitude * (.65 + strength * .35)
+        return _Gesture(gesture, time, duration, side, amount,
+            _frames(gesture, side, amount, body, body=True),
+            _frames(gesture, side, amount, face, body=False))
+
     def queue(self, cue):
         try:
             if len(self._cues) >= MAX_CUES:
@@ -353,7 +375,6 @@ class SpeechMotionController:
         if any(item["speechId"] == speech_id and item["startAt"] == start for item in self._cues):
             return False
         emotion = admitted["emotion"]
-        amplitude, pace, weights = MOTION_PROFILES[emotion]
         body = dict(self.last_body_pose) if self.last_speech_id == speech_id else _body()
         face = dict(self.last_face_pose) if self.last_speech_id == speech_id else _face()
         tail = self.last_speech_gesture if self.last_speech_id == speech_id else None
@@ -374,31 +395,14 @@ class SpeechMotionController:
             events.sort(key=lambda item: item["time"])
             for event in events:
                 when = start + event["time"]
-                if (when < last_end + .04 or when - last_start < max(.75, .95 / self.frequency)
-                        or when >= end - .15 or when < start):
+                if when >= end - .15 or when < start or not self._gesture_ready(when, last_start, last_end):
                     continue
-                adjusted = [0 if kind == last_kind else weight * (3 if event["kind"] == "pause" and i >= 4 else 1)
-                    for i, (kind, weight) in enumerate(zip(GESTURES, weights))]
-                pick, chosen = self._random() * sum(adjusted), None
-                for index, weight in enumerate(adjusted):
-                    pick -= weight
-                    if pick < 0:
-                        chosen = index
-                        break
-                if chosen is None:
-                    chosen = next(index for index, weight in enumerate(adjusted) if weight > 0)
-                kind = GESTURES[chosen]
-                duration = _clamp((.95 + self._random() * .6) / pace, .9, 1.9)
-                side = -1 if self._random() < .5 else 1
-                amount = amplitude * (.65 + event["strength"] * .35)
-                body_frames = _frames(kind, side, amount, body, body=True)
-                face_frames = _frames(kind, side, amount, face, body=False)
-                gesture = _Gesture(kind, when, duration, side, amount, body_frames, face_frames)
+                gesture = self._make_gesture(emotion, when, event["kind"], event["strength"], body, face, last_kind)
                 gestures.append(gesture)
                 if existing_gestures + len(gestures) > MAX_TOTAL_GESTURES:
                     return False
-                body, face, tail = dict(body_frames[-1][1]), dict(face_frames[-1][1]), gesture
-                last_start, last_end, last_kind = when, when + duration, kind
+                body, face, tail = dict(gesture.body_frames[-1][1]), dict(gesture.face_frames[-1][1]), gesture
+                last_start, last_end, last_kind = when, when + gesture.duration, gesture.kind
         admitted.update(speechId=speech_id, startAt=start, endAt=end, emotion=emotion,
             rhythm=rhythm, gestures=tuple(gestures), bodyStart=body_start, faceStart=face_start)
         self._cues.append(MappingProxyType(admitted))
@@ -407,6 +411,22 @@ class SpeechMotionController:
         self.last_speech_gesture, self.last_speech_id = tail, speech_id
         self.last_gesture_start, self.last_gesture_end, self.last_kind = last_start, last_end, last_kind
         return True
+
+    def observe_progressive_voice(self, time, level):
+        """Start a gesture on a voiced device position and carry it across PCM refills."""
+        if (self.frequency == 0 or level <= .12
+                or not self._gesture_ready(time, self.last_gesture_start, self.last_gesture_end)):
+            return
+        cue = self._cue_at(time)
+        if (cue is None or not cue.get("progressive")
+                or sum(len(item["gestures"]) for item in self._cues) >= MAX_TOTAL_GESTURES):
+            return
+        gesture = self._make_gesture(cue["emotion"], time, "sustain", level,
+            self.last_body_pose, self.last_face_pose, self.last_kind)
+        self._cues[self._cues.index(cue)] = MappingProxyType({**cue, "gestures": (*cue["gestures"], gesture)})
+        self.last_body_pose, self.last_face_pose = dict(gesture.body_frames[-1][1]), dict(gesture.face_frames[-1][1])
+        self.last_speech_gesture, self.last_speech_id = gesture, cue["speechId"]
+        self.last_gesture_start, self.last_gesture_end, self.last_kind = time, time + gesture.duration, gesture.kind
 
     def cancel(self, speech_id=None):
         if speech_id is not None and (type(speech_id) is not str or not speech_id or len(speech_id) > 256):
