@@ -1,6 +1,6 @@
 """Pointer editing for the frameless Witch overlay in either render backend."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QWidget
@@ -67,6 +67,18 @@ class EditableOverlay(QOpenGLWidget):
         self._gesture = None
         self._guide = _EditGuide(self)
         self._caption = OverlayCaption(self)
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+
+    def set_scene_clock(self, enabled):
+        """Transfer animation timing between the desktop and chat scene."""
+        if enabled:
+            self._timer.stop()
+        else:
+            self._timer.start()
+
+    def grab_scene_frame(self):
+        return self.grabFramebuffer()
 
     def set_caption(self, text):
         self._caption.set_caption(text)
