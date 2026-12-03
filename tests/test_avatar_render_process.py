@@ -52,8 +52,12 @@ def closed(channel, token, *, cleanup_error=None):
 
 def interactive_renderer(channel, token):
     try:
-        implementation._receive_packet(channel, limit=implementation.MAX_REQUEST)
-        emit(channel, token, "ready", {"report": report(), "expressions": ["smile"], "png": png()})
+        launch = implementation._receive_packet(channel, limit=implementation.MAX_REQUEST)
+        selection, _ = implementation._launch(launch, token)
+        ready_report = report()
+        if selection.get("graphics") == "software":
+            ready_report["graphics_mode"] = "software"
+        emit(channel, token, "ready", {"report": ready_report, "expressions": ["smile"], "png": png()})
         active = False
         while True:
             message = implementation._receive_packet(channel, timeout=5)
@@ -66,6 +70,9 @@ def interactive_renderer(channel, token):
             elif kind == "expression":
                 emit(channel, token, "expression_ack", {"id": identity,
                     "accepted": command["expression"] == "smile"})
+            elif kind == "playback":
+                emit(channel, token, "playback_ack", {"id": identity, "accepted": True,
+                    "sequence": command["event"]["sequence"]})
             elif kind == "snapshot":
                 emit(channel, token, "snapshot", {"id": identity, "report": report(4, visible=active),
                                                    "png": png()})
@@ -435,12 +442,56 @@ def test_stale_model_playback_cannot_enter_new_renderer_queue(renderer, native_s
     assert ack.payload["id"] == "current-model"
 
 
-def test_legacy_renderer_does_not_admit_native_controls(renderer):
-    value = renderer()
+@pytest.mark.parametrize("selection", [{"backend": "legacy"}, {"backend": "legacy", "graphics": "software"}])
+def test_legacy_renderer_admits_only_current_session_playback_and_blocks_core_controls(renderer, selection):
+    value = renderer(renderer_selection=selection, model_session=7)
     wait_for(value, "ready")
-    assert not value.send({"kind": "playback", "event": playback_wire()})
+    assert not value.send({"kind": "playback", "event": playback_wire(session=6)})
     assert not value.send({"kind": "configure", "options": {"body_mode": "half"}})
+    assert not value.send(motion_start_command("core-only"))
+    assert value.send({"kind": "playback", "id": "current-model", "event": playback_wire()})
+    ack, _ = wait_for(value, "playback_ack")
+    assert ack.payload == {"id": "current-model", "accepted": True, "sequence": 1}
     assert not value.cancelled.is_set()
+
+
+def test_short_controller_lock_contention_does_not_drop_playback():
+    held = threading.Lock()
+    attempted = threading.Event()
+
+    class ObservedLock:
+        def acquire(self, blocking=True):
+            if not blocking:
+                acquired = held.acquire(blocking=False)
+                attempted.set()
+                return acquired
+            attempted.set()
+            return held.acquire()
+
+        def release(self):
+            held.release()
+
+        def __enter__(self):
+            self.acquire()
+
+        def __exit__(self, *_):
+            self.release()
+
+    value = implementation.RendererProcess.__new__(implementation.RendererProcess)
+    value.cancelled = threading.Event()
+    value._finished = value._terminal_observed = False
+    value._commands, value._sequence = implementation.deque(), 0
+    value._lock = ObservedLock()
+    value.model_session = 7
+    results = []
+    command = {"kind": "playback", "id": "begin", "event": playback_wire()}
+    sender = threading.Thread(target=lambda: results.append(value.send(command)))
+    with held:
+        sender.start()
+        assert attempted.wait(2)
+    sender.join(2)
+    assert results == [True]
+    assert list(value._commands) == [command]
 
 
 @pytest.mark.parametrize("options", [{}, {"profile": "witch"}, {"show_wings": 1},
@@ -974,7 +1025,7 @@ def test_duplex_parser_rejects_oversized_header_before_body():
 
 @pytest.mark.parametrize("backend", ["legacy", "native-core"])
 @pytest.mark.parametrize("native_close_fails", [False, True, "texture", "pin_oserror", "pin_invalid", "bank-close",
-    "memory-before-overlay", "memory-loop", "memory-signal", "memory-tick", "memory-tick-state",
+    "missing-context", "memory-before-overlay", "memory-loop", "memory-signal", "memory-tick", "memory-tick-state",
     "context-signal-memory-state"])
 def test_child_native_cleanup_keeps_pins_through_exception_and_exit(
         lease, monkeypatch, native_close_fails, backend, native_selection):
@@ -1044,6 +1095,9 @@ def test_child_native_cleanup_keeps_pins_through_exception_and_exit(
         def setWindowOpacity(self, value):
             pass
 
+        def setWindowFlag(self, flag, enabled):
+            assert flag == qt_core.Qt.WindowType.WindowTransparentForInput and enabled is True
+
         def setAttribute(self, *args):
             pass
 
@@ -1057,6 +1111,9 @@ def test_child_native_cleanup_keeps_pins_through_exception_and_exit(
             if native_close_fails == "memory-tick":
                 raise MemoryError("deterministic timer allocation failure")
             return True
+
+        def isValid(self):
+            return native_close_fails != "missing-context"
 
         def close(self):
             assert state["pinned"]
@@ -1081,6 +1138,9 @@ def test_child_native_cleanup_keeps_pins_through_exception_and_exit(
             pass
 
         def exec(self):
+            if native_close_fails == "missing-context":
+                state["check_initial_context"]()
+                return
             if native_close_fails == "memory-loop":
                 raise MemoryError("deterministic GUI loop allocation failure")
             raise RuntimeError("deterministic GUI loop failure")
@@ -1093,10 +1153,19 @@ def test_child_native_cleanup_keeps_pins_through_exception_and_exit(
             self._callback = None
             self.timeout = SimpleNamespace(connect=lambda cb: setattr(self, "_callback", cb))
 
-        def setInterval(self, value):
-            pass
+        def setSingleShot(self, enabled):
+            assert enabled
 
-        def start(self):
+        @staticmethod
+        def singleShot(delay_ms, callback):
+            assert delay_ms > 0
+            state["check_initial_context"] = callback
+
+        def setTimerType(self, timer_type):
+            assert timer_type == qt_core.Qt.TimerType.PreciseTimer
+
+        def start(self, delay_ms):
+            assert 1 <= delay_ms <= 20
             if native_close_fails in ("memory-tick", "memory-tick-state"):
                 self._callback()
 
@@ -1164,6 +1233,8 @@ def test_child_native_cleanup_keeps_pins_through_exception_and_exit(
                 assert code == ("invalid_texture" if native_close_fails == "texture" else "invalid_snapshot")
             else:
                 assert events.index("native-close") < events.index("unpin")
+            if native_close_fails == "missing-context":
+                assert ("failed", {"code": "native_render_failed"}) in events
             if native_close_fails in ("memory-before-overlay", "memory-loop", "memory-signal",
                                        "memory-tick", "memory-tick-state", "context-signal-memory-state"):
                 code = next(payload for kind, payload in (event for event in events if isinstance(event, tuple))
@@ -1246,21 +1317,33 @@ def test_native_snapshot_alpha_rejects_null_and_oversized_values():
             implementation._snapshot_alpha(image)
 
 
-def test_process_spawn_has_only_small_socket_and_token_arguments(lease, monkeypatch):
+@pytest.mark.parametrize("with_frames", [False, True])
+def test_spawn_only_passes_socket_token_and_optional_shared_frame_handles(lease, monkeypatch, with_frames):
     arguments = []
+    original = implementation.mp.get_context("spawn")
 
     class Context:
+        def __getattr__(self, name):
+            return getattr(original, name)
+
         def Process(self, **kwargs):
             arguments.append(kwargs["args"])
             raise RuntimeError("synthetic spawn failure")
 
     monkeypatch.setattr(implementation.mp, "get_context", lambda method: Context())
-    value = implementation.RendererProcess(lease)
+    value = implementation.RendererProcess(lease, scene_frames=with_frames)
     failed, _ = wait_for(value, "failed")
     assert failed.payload["code"] == "worker_failed"
-    assert len(arguments[0]) == 2
+    assert len(arguments[0]) == (3 if with_frames else 2)
     assert isinstance(arguments[0][0], socket.socket)
     assert isinstance(arguments[0][1], str) and len(arguments[0][1]) == 32
+    if with_frames:
+        frames = arguments[0][2]
+        assert isinstance(frames, implementation.SceneFrameBuffer)
+        # Each ctypes array is reduced to its shared heap handle during spawn.
+        # A private copy of the model, lease or RGBA payload must never travel here.
+        assert len(frames._pixels) == 2
+        assert all(hasattr(pixels, "_wrapper") for pixels in frames._pixels)
     assert value.close(timeout=1)
 
 
@@ -1316,3 +1399,141 @@ def test_actual_child_codec_rejects_invalid_compressed_texture_after_valid_heade
             assert error.value.code == "invalid_texture"
     finally:
         QImageReader.setAllocationLimit(previous)
+
+
+def fallback_renderer(channel, token, frames, *, hardware_failure, trace):
+    """Two real isolated processes with deterministic graphics outcomes."""
+    try:
+        packet = implementation._receive_packet(channel, limit=implementation.MAX_REQUEST)
+        selection, generation = implementation._launch(packet, token)
+        mode = selection.get("graphics", "system")
+        with trace.open("a", encoding="utf-8") as output:
+            output.write(json.dumps([mode, generation, token]) + "\n")
+        if mode == "system":
+            if hardware_failure == "crash":
+                os._exit(19)
+            emit(channel, token, "failed", {"code": hardware_failure})
+            closed(channel, token)
+            return
+        value = report() | {"graphics_mode": mode}
+        emit(channel, token, "ready", {"report": value, "expressions": [], "png": png()})
+        while True:
+            command = implementation._receive_packet(channel)["command"]
+            if command["kind"] == "close":
+                closed(channel, token)
+                return
+            assert command["kind"] == "activate" and command["target"] == "scene"
+            sequence = frames.publish(1, 1, b"\x12\x34\x56\xff")
+            emit(channel, token, "activated", {"id": command["id"], "target": "scene",
+                "before_frame": 2, "report": value | {"frames": 3}, "scene_sequence": sequence})
+    finally:
+        channel.close()
+
+
+@pytest.mark.parametrize("hardware_failure", ["crash", "native_render_failed"])
+def test_automatic_graphics_fallback_delivers_only_the_cpu_worker(renderer, monkeypatch, tmp_path,
+                                                                   hardware_failure):
+    trace = tmp_path / "worker-attempts.jsonl"
+    monkeypatch.setattr(implementation, "_run_renderer", partial(
+        fallback_renderer, hardware_failure=hardware_failure, trace=trace))
+    worker = renderer(target=None, timeout=7, model_session=17)
+    ready, events = wait_for(worker, "ready", timeout=7)
+    attempts = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
+    assert [attempt[:2] for attempt in attempts] == [["system", 17], ["software", 17]]
+    assert attempts[0][2] != attempts[1][2] == worker.token
+    assert [event.kind for event in events] == ["ready"]
+    assert ready.payload["report"]["graphics_mode"] == "software"
+    assert worker.renderer_selection == {"backend": "legacy"}
+    assert worker.send({"kind": "activate", "target": "scene", "id": "cpu-chat"})
+    activated, events = wait_for(worker, "activated")
+    assert [event.kind for event in events] == ["activated"]
+    frame = worker.read_scene_frame()
+    assert (frame.model_session, frame.sequence, frame.rgba) == (
+        17, activated.payload["scene_sequence"], b"\x12\x34\x56\xff")
+    assert worker.close(timeout=2)
+    assert [event.kind for event in worker.poll()] == ["closed"]
+
+
+@pytest.mark.parametrize(("code", "ready", "selection"), [
+    ("invalid_snapshot", False, "auto"), ("invalid_texture", False, "auto"),
+    ("worker_protocol", False, "auto"), ("cleanup_failed", False, "auto"),
+    ("worker_crash", True, "auto"), ("native_render_failed", False, "software"),
+    ("native_render_failed", False, "native-core"),
+])
+def test_graphics_fallback_preserves_terminal_failures(lease, native_selection, monkeypatch,
+                                                       code, ready, selection):
+    attempts = []
+    def fail(self, lease, motion, timeout, target, selected, deadline):
+        attempts.append(selected)
+        return code, None, None, ready
+    monkeypatch.setattr(implementation.RendererProcess, "_attempt", fail)
+    preference = {"auto": {"backend": "legacy"}, "native-core": native_selection,
+                  "software": {"backend": "legacy", "graphics": "software"}}[selection]
+    worker = implementation.RendererProcess(lease, renderer_selection=preference)
+    failed, _ = wait_for(worker, "failed")
+    assert failed.payload == {"code": code}
+    assert attempts == [preference]
+    assert worker.close(timeout=1)
+
+
+@pytest.mark.parametrize("intent", ["close", "cancel"])
+def test_graphics_fallback_honors_shutdown_at_handoff(lease, monkeypatch, intent):
+    attempts = []
+    def stop_during_first(self, lease, motion, timeout, target, selected, deadline):
+        attempts.append(selected)
+        if intent == "close":
+            assert self.send({"kind": "close"})
+        else:
+            self.cancel()
+        return "worker_crash", None, None, False
+    monkeypatch.setattr(implementation.RendererProcess, "_attempt", stop_during_first)
+    worker = implementation.RendererProcess(lease)
+    failed, events = wait_for(worker, "failed")
+    assert failed.payload["code"] == ("cancelled" if intent == "cancel" else "worker_crash")
+    assert [event.kind for event in events] == ["failed"]
+    assert attempts == [{"backend": "legacy"}]
+    assert worker.close(timeout=1)
+
+
+def test_graphics_fallback_spends_one_startup_deadline(lease, monkeypatch):
+    attempts = []
+    def time_out(self, lease, motion, timeout, target, selected, deadline):
+        attempts.append((selected.get("graphics", "system"), deadline))
+        return "timeout", None, None, False
+    monkeypatch.setattr(implementation.RendererProcess, "_attempt", time_out)
+    worker = implementation.RendererProcess(lease)
+    failed, _ = wait_for(worker, "failed")
+    assert failed.payload == {"code": "timeout"}
+    assert [mode for mode, _ in attempts] == ["system", "software"]
+    assert attempts[0][1] < attempts[1][1] == worker.deadline
+    assert worker.close(timeout=1)
+
+
+@pytest.mark.parametrize("intent", ["close", "cancel"])
+def test_graphics_fallback_shutdown_before_cpu_spawn(lease, monkeypatch, intent):
+    original_attempt = implementation.RendererProcess._attempt
+    owners, lifecycle = [], []
+
+    def fail_hardware(self, lease, motion, timeout, target, selection, deadline):
+        if selection == {"backend": "legacy"}:
+            return "worker_crash", None, None, False
+        owners.append(self)
+        return original_attempt(self, lease, motion, timeout, target, selection, deadline)
+
+    def construct_process(**kwargs):
+        lifecycle.append("constructed")
+        if intent == "close":
+            assert owners[0].send({"kind": "close"})
+        else:
+            owners[0].cancel()
+        return SimpleNamespace(pid=None, start=lambda: lifecycle.append("started"),
+                               close=lambda: lifecycle.append("closed"))
+
+    monkeypatch.setattr(implementation.RendererProcess, "_attempt", fail_hardware)
+    monkeypatch.setattr(implementation.mp, "get_context",
+                        lambda method: SimpleNamespace(Process=construct_process))
+    worker = implementation.RendererProcess(lease, scene_frames=False)
+    failed, _ = wait_for(worker, "failed")
+    assert failed.payload == {"code": "cancelled"}
+    assert lifecycle == ["constructed", "closed"]
+    assert worker.close(timeout=1)

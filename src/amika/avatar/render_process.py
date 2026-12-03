@@ -20,6 +20,8 @@ import time
 import zlib
 
 from amika.core.process_lifetime import ProcessLifetimeError, ensure_process_lifetime
+from .scene_frames import (MAX_SCENE_HEIGHT, MAX_SCENE_WIDTH, SceneFrameBuffer,
+                           next_scene_frame_ns, scene_tick_delay_ms)
 
 
 MAX_REQUEST = 24 * 1024 * 1024
@@ -46,6 +48,8 @@ REPORT_KEYS |= {"renderer_backend", "core_version", "authored_evaluations",
     "playback_sample", "avatar_profile", "show_wings", "body_mode",
     "bank_comic_options", "bank_comic_options_configurable", "native_framing", "expression_state"}
 REPORT_KEYS |= {"unique_rendered_frames", "render_elapsed_seconds", "unique_rendered_fps"}
+REPORT_KEYS |= {"graphics_mode"}
+REPORT_KEYS |= {"gl_vendor", "gl_renderer"}
 REPORT_KEYS |= {"motion_event_count", "motion_callback_error_count", "virtual_parameter_count",
     "virtual_part_count", "virtual_state_sample"}
 
@@ -209,12 +213,17 @@ def _command(data):
     kind, identity = data["kind"], _identifier(data["id"])
     allowed = {"kind", "id"}
     result = {"kind": kind, "id": identity}
-    if kind in ("activate", "probe_display"):
+    if kind in ("activate", "surface", "probe_display"):
         allowed.add("geometry")
         if "geometry" in data:
             result["geometry"] = _geometry(data["geometry"])
         elif kind == "probe_display":
             raise RenderWireError()
+        if kind == "surface" or kind == "activate" and "target" in data:
+            if data.get("target") not in ("scene", "desktop"):
+                raise RenderWireError()
+            allowed.add("target")
+            result["target"] = data["target"]
     elif kind == "expression":
         allowed.add("expression")
         from .expression_map import expression_selection
@@ -338,6 +347,8 @@ def _report(data, *, proof=False):
     if type(data.get("frames")) is not int or data["frames"] < 0:
         raise RenderWireError()
     if "renderer_backend" in data and data["renderer_backend"] not in ("legacy", "native-core"):
+        raise RenderWireError()
+    if "graphics_mode" in data and data["graphics_mode"] not in ("system", "software"):
         raise RenderWireError()
     for field in ("core_version", "authored_evaluations", "comic_events", "playback_event_count",
             "rest_pose_evaluations", "unique_rendered_frames", "motion_event_count",
@@ -464,14 +475,25 @@ def _event(data, token):
                     raise RenderWireError()
         elif "id" in payload:
             _identifier(payload["id"])
-    elif kind == "activated":
-        if set(payload) != {"report", "id", "before_frame"}:
+    elif kind in ("activated", "surface_ack"):
+        fields = {"report", "id", "before_frame"}
+        target = payload.get("target", "desktop")
+        if "target" in payload or kind == "surface_ack":
+            fields.add("target")
+        if target == "scene":
+            fields.add("scene_sequence")
+            sequence = payload.get("scene_sequence")
+            if type(sequence) is not int or not 1 <= sequence < 1 << 53:
+                raise RenderWireError()
+        if target not in ("scene", "desktop") or set(payload) != fields:
             raise RenderWireError()
         _identifier(payload["id"])
         report = _report(payload["report"])
         if (type(payload["before_frame"]) is not int or payload["before_frame"] < 0
                 or report["frames"] <= payload["before_frame"] or report.get("error_type")
-                or report.get("resource_cleanup_error_type") or report.get("renderer_visible") is not True):
+                or report.get("resource_cleanup_error_type")
+                or report.get("renderer_visible") is not (target == "desktop")
+                or target == "scene" and report.get("renderer_hidden") is not True):
             raise RenderWireError()
     elif kind == "report":
         if set(payload) != {"report"}:
@@ -601,16 +623,21 @@ class RendererProcess:
     """Nonblocking command/event facade around one private renderer process."""
 
     def __init__(self, lease, *, prototype_motion=False, timeout=20.0, worker_target=None,
-                 renderer_selection=None, model_session=1):
+                 renderer_selection=None, model_session=1, scene_frames=None):
         if (type(timeout) not in (int, float) or not math.isfinite(timeout)
                 or not 0.1 <= timeout <= 120 or type(prototype_motion) is not bool):
             raise ValueError("Renderer launch options are invalid")
         if type(model_session) is not int or not 1 <= model_session <= 0x7fffffff:
             raise ValueError("Renderer model session is invalid")
+        if scene_frames is not None and type(scene_frames) is not bool:
+            raise ValueError("Invalid scene frame option")
         from .renderer_selection import renderer_selection as admit_selection
         self.renderer_selection = admit_selection(renderer_selection)
         self.model_session = model_session
         self._explicit_selection = renderer_selection is not None
+        self._scene_capable = worker_target is None if scene_frames is None else scene_frames
+        self._scene_frames = None
+        self._scene_streaming = True
         self.cancelled = threading.Event()
         self.deadline = time.monotonic() + timeout
         self.token = secrets.token_hex(16)
@@ -639,10 +666,10 @@ class RendererProcess:
         return not self.thread.is_alive() and self._process is None and not self._channels
 
     def send(self, command):
-        if self.cancelled.is_set() or self._finished or not self._lock.acquire(blocking=False):
-            return False
-        try:
-            if len(self._commands) >= MAX_CONTROL:
+        # Queue ownership is brief. Socket I/O and command encoding stay on
+        # the controller outside this lock, so contention cannot drop a command.
+        with self._lock:
+            if self.cancelled.is_set() or self._finished or len(self._commands) >= MAX_CONTROL:
                 return False
             try:
                 value = dict(command)
@@ -651,21 +678,23 @@ class RendererProcess:
                 value = _command(value)
                 if self._terminal_observed and value["kind"] != "close":
                     return False
-                if value["kind"] in ("playback", "configure", "motion_start", "motion_cancel"):
+                if value.get("target") == "scene" and not self._scene_capable:
+                    return False
+                if (value["kind"] == "playback"
+                        and value["event"]["model_session"] != self.model_session):
+                    return False
+                if value["kind"] in ("configure", "motion_start", "motion_cancel"):
                     if self.renderer_selection["backend"] != "native-core":
-                        return False
-                    if (value["kind"] == "playback"
-                            and value["event"]["model_session"] != self.model_session):
                         return False
                     if (value["kind"] in ("motion_start", "motion_cancel")
                             and value["model_session"] != self.model_session):
                         return False
                 self._commands.append(value)
+                if value["kind"] == "close":
+                    self._close_requested = True
             except (RenderWireError, TypeError, ValueError):
                 return False
             return True
-        finally:
-            self._lock.release()
 
     def poll(self):
         if not self._lock.acquire(blocking=False):
@@ -683,8 +712,24 @@ class RendererProcess:
                 or any(event.kind in ("closed", "failed") for event in events)):
             events = tuple(event for event in events if event.kind not in (
                 "ready", "activated", "motion_start_ack", "motion_cancel_ack", "animation_events",
-                "presentation_ack", "caption_ack", "placement_changed"))
+                "presentation_ack", "surface_ack", "caption_ack", "placement_changed"))
         return events
+
+    def scene_frame_source(self):
+        """Hold the current mapping and its notification handle together."""
+        if (self.cancelled.is_set() or self._terminal_observed
+                or self._finished or self._close_requested):
+            return None
+        return self._scene_frames
+
+    def read_scene_frame(self, after=0):
+        frames = self.scene_frame_source()
+        return frames.read(after) if frames is not None else None
+
+    def set_scene_streaming(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("Invalid scene streaming state.")
+        self._scene_streaming = enabled
 
     def cancel(self):
         self.cancelled.set()
@@ -725,6 +770,8 @@ class RendererProcess:
                         self._process = None
                 except Exception:
                     pass
+            if self._process is None:
+                self._scene_frames = None
             for channel in tuple(self._channels):
                 try:
                     channel.close()
@@ -736,29 +783,73 @@ class RendererProcess:
             self._cleanup_lock.release()
 
     def _control(self, lease, prototype_motion, timeout, target):
+        selection = self.renderer_selection
+        automatic = target is _run_renderer and selection == {"backend": "legacy"}
+        # One absolute launch budget covers both workers. Reserve part of it
+        # for the CPU if a graphics driver hangs before producing a first frame.
+        first_deadline = self.deadline - timeout / 2 if automatic else self.deadline
+        code, detail, final, ready = self._attempt(
+            lease, prototype_motion, timeout, target, selection, first_deadline)
+        retry_software = False
+        if automatic and not ready and code in ("native_render_failed", "context_lost", "worker_crash", "timeout"):
+            # The previous attempt has reaped the child and released its mapping.
+            # Admit a replacement in the same critical section as send(close).
+            with self._lock:
+                retry_software = not (self._close_requested or self.cancelled.is_set()
+                                      or time.monotonic() >= self.deadline)
+                if retry_software:
+                    self._events.clear()
+                    self._latest.clear()
+                    self._terminal_code = None
+                    self._terminal_observed = False
+        if retry_software:
+            self._natural_exitcode = None
+            self._child_stopped = False
+            self.token = secrets.token_hex(16)
+            code, detail, final, _ = self._attempt(lease, prototype_motion, timeout, target,
+                {"backend": "legacy", "graphics": "software"}, self.deadline)
+        if self.cancelled.is_set():
+            code = "cancelled"
+        self._terminal_code = code
+        self._finished = True
+        if code:
+            payload = {"code": code}
+            if detail is not None and detail != code:
+                payload["native_failure_code"] = detail
+            self._publish(RendererEvent("failed", payload))
+        if final is not None:
+            self._publish(final)
+
+    def _attempt(self, lease, prototype_motion, timeout, target, selection, startup_deadline):
         code, final = "worker_failed", None
         child_failure, terminal_at = None, None
         ready = False
         active = False
-        event_sequence = event_generation = motion_generation = 0
+        event_sequence = event_generation = motion_generation = scene_sequence = 0
         pending = {}
         try:
             wire = _lease_wire(lease)
             launch = {"token": self.token, "kind": "launch", "lease": wire,
                       "prototype_motion": prototype_motion}
-            if self._explicit_selection:
-                launch.update(renderer_selection=self.renderer_selection, model_session=self.model_session)
+            if self._explicit_selection or self.model_session != 1 or selection.get("graphics"):
+                launch.update(renderer_selection=selection, model_session=self.model_session)
             packet = _encode(launch, MAX_REQUEST)
             if self.cancelled.is_set():
                 raise RenderWireError("cancelled")
-            if time.monotonic() >= self.deadline:
+            if time.monotonic() >= startup_deadline:
                 raise RenderWireError("timeout")
             ensure_process_lifetime()
             parent, child = socket.socketpair()
             self._channels.extend((parent, child))
-            process = mp.get_context("spawn").Process(target=target, args=(child, self.token),
-                name="amika-native-avatar", daemon=True)
+            context = mp.get_context("spawn")
+            arguments = (child, self.token)
+            if self._scene_capable:
+                self._scene_frames = SceneFrameBuffer(context, self.model_session)
+                arguments += (self._scene_frames,)
+            process = context.Process(target=target, args=arguments, name="amika-native-avatar", daemon=True)
             self._process = process
+            if self.cancelled.is_set() or self._close_requested and selection.get("graphics") == "software":
+                raise RenderWireError("cancelled")
             process.start()
             child.close()
             self._channels.remove(child)
@@ -770,7 +861,7 @@ class RendererProcess:
                 now = time.monotonic()
                 if self.cancelled.is_set():
                     raise RenderWireError("cancelled")
-                if child_failure is None and not ready and now >= self.deadline:
+                if child_failure is None and not ready and now >= startup_deadline:
                     raise RenderWireError("timeout")
                 if child_failure is None and ready and now - heartbeat > HEARTBEAT_TIMEOUT:
                     raise RenderWireError("heartbeat_timeout")
@@ -778,25 +869,30 @@ class RendererProcess:
                     raise RenderWireError("timeout")
                 if terminal_at is not None and now - terminal_at >= 2:
                     raise RenderWireError("cleanup_failed")
+                if self._scene_frames is not None and self._scene_frames.streaming != self._scene_streaming:
+                    self._scene_frames.set_streaming(self._scene_streaming)
+                slots = MAX_CONTROL - max(len(stream.outgoing), len(pending))
                 with self._lock:
-                    while (self._commands and len(stream.outgoing) < MAX_CONTROL
-                           and len(pending) < MAX_CONTROL):
-                        command = self._commands.popleft()
-                        if (child_failure is not None or final is not None) and command["kind"] != "close":
-                            continue
-                        identity = command["id"]
-                        if identity in pending:
-                            raise RenderWireError()
-                        context = None
-                        if command["kind"] == "playback":
-                            context = command["event"]["sequence"]
-                        elif command["kind"] in ("motion_start", "motion_cancel"):
-                            context = {key: command[key] for key in ("model_session", "track", "generation")
-                                       if key in command}
-                        elif command["kind"] == "presentation":
-                            context = tuple(command[field] for field in PRESENTATION_FIELDS)
-                        pending[identity] = (command["kind"], now + min(5, timeout), context)
-                        stream.outgoing.append(_encode({"token": self.token, "command": command}))
+                    commands = [self._commands.popleft() for _ in range(min(slots, len(self._commands)))]
+                for command in commands:
+                    kind = command["kind"]
+                    if (child_failure is not None or final is not None) and kind != "close":
+                        continue
+                    identity = command["id"]
+                    if identity in pending:
+                        raise RenderWireError()
+                    context = None
+                    if kind == "playback":
+                        context = command["event"]["sequence"]
+                    elif kind in ("motion_start", "motion_cancel"):
+                        context = {key: command[key] for key in ("model_session", "track", "generation")
+                                   if key in command}
+                    elif kind == "presentation":
+                        context = tuple(command[field] for field in PRESENTATION_FIELDS)
+                    elif kind in ("activate", "surface"):
+                        context = command.get("target")
+                    pending[identity] = (kind, now + min(5, timeout), context)
+                    stream.outgoing.append(_encode({"token": self.token, "command": command}))
                 for data in stream.pump(parent):
                     event = _event(data, self.token)
                     heartbeat = time.monotonic()
@@ -824,17 +920,20 @@ class RendererProcess:
                         if (event.payload["report"].get("renderer_backend", "legacy")
                                 != self.renderer_selection["backend"]):
                             raise RenderWireError()
+                        if (selection.get("graphics") == "software"
+                                and event.payload["report"].get("graphics_mode") != "software"):
+                            raise RenderWireError()
                         if self.renderer_selection["backend"] == "native-core":
                             generation = event.payload["report"].get("model_generation")
                             if type(generation) is not int or generation != self.model_session:
                                 raise RenderWireError()
                         ready = True
-                    elif event.kind in ("activated", "expression_ack", "configure_ack",
+                    elif event.kind in ("activated", "surface_ack", "expression_ack", "configure_ack",
                                         "playback_ack", "display_ack", "motion_start_ack",
                                         "motion_cancel_ack", "presentation_ack", "caption_ack") or (
                             event.kind == "snapshot" and "id" in event.payload):
                         identity = event.payload["id"]
-                        expected = {"activated": "activate", "expression_ack": "expression",
+                        expected = {"activated": "activate", "surface_ack": "surface", "expression_ack": "expression",
                                     "configure_ack": "configure", "playback_ack": "playback",
                                     "display_ack": "probe_display",
                                     "motion_start_ack": "motion_start",
@@ -852,7 +951,14 @@ class RendererProcess:
                             raise RenderWireError()
                         if event.kind == "caption_ack" and not active:
                             raise RenderWireError()
-                        if event.kind == "activated":
+                        if event.kind in ("activated", "surface_ack"):
+                            if (event.payload.get("target") != request[2]
+                                    or event.kind == "surface_ack" and not active):
+                                raise RenderWireError()
+                            if request[2] == "scene":
+                                if self._scene_frames is None or event.payload["scene_sequence"] <= scene_sequence:
+                                    raise RenderWireError()
+                                scene_sequence = event.payload["scene_sequence"]
                             active = True
                         elif event.kind in ("motion_start_ack", "motion_cancel_ack"):
                             if (event.payload["model_session"] != self.model_session
@@ -909,15 +1015,7 @@ class RendererProcess:
                 code = "worker_crash"
             if self.cancelled.is_set():
                 code = "cancelled"
-            self._terminal_code = code
-            self._finished = True
-            if code:
-                payload = {"code": code}
-                if child_failure is not None and child_failure != code:
-                    payload["native_failure_code"] = child_failure
-                self._publish(RendererEvent("failed", payload))
-            if final is not None:
-                self._publish(final)
+        return code, child_failure, final, ready
 
     def close(self, timeout=3.0):
         deadline = time.monotonic() + max(0, timeout)
@@ -1060,7 +1158,29 @@ def _apply_presentation(overlay, visible, click_through, edit_mode):
     overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, transparent)
 
 
-def _run_renderer(channel, token):
+def _publish_scene_image(image, frames, *, first):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage
+
+    if image.isNull():
+        raise RenderWireError("native_render_failed")
+    if image.width() > MAX_SCENE_WIDTH or image.height() > MAX_SCENE_HEIGHT:
+        image = image.scaled(MAX_SCENE_WIDTH, MAX_SCENE_HEIGHT, Qt.AspectRatioMode.KeepAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    width, height = rgba.width(), rgba.height()
+    if rgba.isNull() or rgba.bytesPerLine() != width * 4:
+        raise RenderWireError("native_render_failed")
+    pixels = rgba.constBits()
+    if first:
+        import numpy as np
+        alpha = np.frombuffer(pixels, dtype=np.uint8).reshape(height, width, 4)[::8, ::8, 3]
+        if not np.any(alpha) or not np.any(alpha == 0):
+            return 0
+    return frames.publish(width, height, pixels)
+
+
+def _run_renderer(channel, token, scene_frames=None):
     """Spawn entry: every Qt, image codec, SDK and OpenGL import occurs here."""
     transport, overlay, display_check = None, None, None
     cleanup_error, pins_released = None, True
@@ -1071,6 +1191,8 @@ def _run_renderer(channel, token):
     try:
         data = _receive_packet(channel, limit=MAX_REQUEST)
         selection, model_session = _launch(data, token)
+        if scene_frames is not None and scene_frames.model_session != model_session:
+            raise RenderWireError("invalid_snapshot")
         collection_scope.enter_context(_frame_collection(selection["backend"]))
         from .file_worker import lease_from_wire
         from .snapshot import SnapshotLease, pin_snapshot
@@ -1089,6 +1211,13 @@ def _run_renderer(channel, token):
             raise
         pins_released = False
         try:
+            graphics_mode = selection.get("graphics", "system")
+            if graphics_mode == "software":
+                from .software_gl import use_software_opengl
+                try:
+                    collection_scope.enter_context(use_software_opengl(lease._cache_root))
+                except (OSError, RuntimeError, ValueError) as error:
+                    raise RenderWireError("native_render_failed") from error
             _validate_textures(lease)
             from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QTimer, Qt
             from PySide6.QtWidgets import QApplication, QWidget
@@ -1120,14 +1249,21 @@ def _run_renderer(channel, token):
                 from .overlay import AvatarOverlay
                 from .physics import PreparedModel
                 overlay = AvatarOverlay(PreparedModel(lease.descriptor, lease.body_parameters),
-                                        prototype_motion=data["prototype_motion"])
+                    model_session=model_session, prototype_motion=data["prototype_motion"])
             overlay.setWindowOpacity(0)
+            overlay.setWindowFlag(Qt.WindowType.WindowTransparentForInput, True)
             overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             overlay.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
             state = {"ready": False, "active": False, "activation": None,
                      "report_at": 0.0, "image_at": 0.0, "finishing": False,
                      "context_probe_host": None, "display_id": None,
-                     "activation_acknowledged": False, "visible": False}
+                     "activation_acknowledged": False, "visible": False,
+                     "target": None, "desktop_geometry": None}
+            scene_due_ns = None
+            cpu_resolution = None
+            if graphics_mode == "software":
+                from .software_gl import SoftwareSceneResolution
+                cpu_resolution = SoftwareSceneResolution()
             from .animation_events import ActiveAnimationRelay
             animation_relay = ActiveAnimationRelay(model_session)
 
@@ -1135,7 +1271,8 @@ def _run_renderer(channel, token):
                 value = {key: value for key, value in overlay.report().items() if key in REPORT_KEYS}
                 visible = state["visible"] and overlay.isVisible()
                 value.update(logical_position=[overlay.x(), overlay.y()],
-                             renderer_hidden=not visible, renderer_visible=visible)
+                             renderer_hidden=not visible, renderer_visible=visible,
+                             graphics_mode=graphics_mode)
                 return value
 
             def image_snapshot():
@@ -1181,6 +1318,45 @@ def _run_renderer(channel, token):
             overlay.failed.connect(renderer_failed)
             overlay.closed.connect(lambda: finish())
 
+            def resize_scene():
+                # These are physical framebuffer dimensions; the chat widget
+                # still scales the portrait to the same logical bounds.
+                width, height = cpu_resolution.size if cpu_resolution else (690, MAX_SCENE_HEIGHT)
+                ratio = overlay.devicePixelRatioF()
+                overlay.resize(round(width / ratio), round(height / ratio))
+
+            def present(command):
+                target = command.get("target", "desktop")
+                if (state["activation"] is not None or target == "scene" and scene_frames is None
+                        or command["kind"] == "surface" and not state["activation_acknowledged"]):
+                    raise RenderWireError("command_failed")
+                state["activation"] = (command, overlay.frame_count)
+                state["active"] = True
+                if target != state["target"]:
+                    # Keep the desktop timer asleep while a chat scene is
+                    # minimized, even though no scene frames are requested.
+                    overlay.set_scene_clock(target == "scene")
+                if target == "scene":
+                    if state["target"] != "scene":
+                        state["desktop_geometry"] = command.get("geometry") or (
+                            overlay.x(), overlay.y(), overlay.width(), overlay.height())
+                    state["visible"] = False
+                    _apply_presentation(overlay, False, True, False)
+                    # The conversation uses the same portrait proportions as the
+                    # reference and has its own resolution independent of desktop zoom.
+                    resize_scene()
+                else:
+                    bounds = command.get("geometry")
+                    if bounds is None and state["target"] == "scene":
+                        bounds = state["desktop_geometry"]
+                    if bounds is not None:
+                        overlay.setGeometry(*bounds)
+                    _apply_presentation(overlay, True, False, False)
+                    state["visible"] = True
+                    overlay.raise_()
+                state["target"] = target
+                overlay.update()
+
             def placement_changed():
                 if not state["finishing"] and state["activation_acknowledged"] and state["visible"]:
                     geometry = [overlay.x(), overlay.y(), overlay.width(), overlay.height()]
@@ -1213,7 +1389,7 @@ def _run_renderer(channel, token):
                     signal.connect(animation_events)
 
             def tick():
-                nonlocal display_check
+                nonlocal display_check, scene_due_ns
                 if state["finishing"]:
                     return
                 try:
@@ -1236,20 +1412,10 @@ def _run_renderer(channel, token):
                             raise RenderWireError("command_failed")
                         if display_check is not None:
                             raise RenderWireError("command_failed")
-                        if kind == "activate":
-                            if state["activation"] is not None:
-                                raise RenderWireError("command_failed")
-                            if "geometry" in command:
-                                overlay.setGeometry(*command["geometry"])
-                            state["activation"] = (identity, overlay.frame_count)
-                            state["active"] = True
-                            state["activation_acknowledged"] = False
-                            _apply_presentation(overlay, True, False, False)
-                            state["visible"] = True
-                            overlay.raise_()
-                            overlay.update()
+                        if kind in ("activate", "surface"):
+                            present(command)
                         elif kind == "presentation":
-                            if not state["activation_acknowledged"]:
+                            if not state["activation_acknowledged"] or state["target"] != "desktop":
                                 raise RenderWireError("command_failed")
                             applied = {field: command[field] for field in PRESENTATION_FIELDS}
                             _apply_presentation(overlay, **applied)
@@ -1270,9 +1436,7 @@ def _run_renderer(channel, token):
                                 accepted = False
                             transport.emit("expression_ack", {"id": identity, "accepted": accepted})
                         elif kind == "playback":
-                            accepted = False
-                            if selection["backend"] == "native-core":
-                                accepted = overlay.handle_playback_event(command["event"])
+                            accepted = overlay.handle_playback_event(command["event"])
                             transport.emit("playback_ack", {"id": identity, "accepted": accepted,
                                 "sequence": command["event"]["sequence"]})
                         elif kind == "configure":
@@ -1325,7 +1489,7 @@ def _run_renderer(channel, token):
                                 finish("command_failed")
                             return
                         elif kind == "probe_display":
-                            if not state["active"]:
+                            if not state["active"] or state["target"] != "desktop":
                                 raise RenderWireError("command_failed")
                             from .display_probe import NativeDisplayCheck
                             display_check = NativeDisplayCheck(overlay, command["geometry"])
@@ -1342,6 +1506,9 @@ def _run_renderer(channel, token):
                     now = time.monotonic()
                     if overlay.frame_count > 0 and not state["ready"]:
                         value = image_snapshot()
+                        alpha = value["report"]["alpha_samples"]
+                        if not alpha["zero"] or not (alpha["opaque"] or alpha["partial"]):
+                            raise RenderWireError("native_render_failed")
                         _report(value["report"], proof=True)
                         value["expressions"] = (list(overlay.expression_names())
                             if selection["backend"] == "native-core"
@@ -1350,15 +1517,37 @@ def _run_renderer(channel, token):
                         state["ready"] = True
                         state["image_at"] = now
                     activation = state["activation"]
-                    if activation is not None and overlay.frame_count > activation[1] and overlay.isVisible():
-                        transport.emit("activated", {"id": activation[0], "before_frame": activation[1],
-                                                     "report": report()})
+                    stage = state["target"] == "scene"
+                    sequence = 0
+                    stream = stage and (activation is not None or scene_frames.streaming)
+                    started_ns = time.perf_counter_ns()
+                    if stream != (scene_due_ns is not None):
+                        if cpu_resolution:
+                            cpu_resolution.reset_window()
+                        scene_due_ns = started_ns if stream else None
+                    if scene_due_ns is not None and started_ns >= scene_due_ns:
+                        scene_due_ns = next_scene_frame_ns(scene_due_ns, started_ns)
+                        image = overlay.grab_scene_frame()
+                        if activation is None or overlay.frame_count > activation[1]:
+                            sequence = _publish_scene_image(image, scene_frames, first=activation is not None)
+                        if (cpu_resolution and sequence and activation is None
+                                and cpu_resolution.frame_completed(started_ns, time.perf_counter_ns())):
+                            resize_scene()
+                    if (activation is not None and overlay.frame_count > activation[1] and overlay.isVisible()
+                            and (not stage or sequence)):
+                        request, before = activation
+                        ack = {"id": request["id"], "before_frame": before, "report": report()}
+                        if "target" in request:
+                            ack["target"] = request["target"]
+                        if stage:
+                            ack["scene_sequence"] = sequence
+                        transport.emit("activated" if request["kind"] == "activate" else "surface_ack", ack)
                         state["activation"] = None
                         state["activation_acknowledged"] = True
                     if now - state["report_at"] >= 0.1:
                         transport.emit("report", {"report": report()})
                         state["report_at"] = now
-                    if state["ready"] and now - state["image_at"] >= 0.5:
+                    if state["ready"] and not stage and now - state["image_at"] >= 0.5:
                         transport.emit("snapshot", image_snapshot())
                         state["image_at"] = now
                 except RenderWireError as error:
@@ -1367,13 +1556,24 @@ def _run_renderer(channel, token):
                     finish("memory_exhausted")
                 except Exception:
                     finish("native_render_failed")
+                finally:
+                    if not state["finishing"]:
+                        timer.start(scene_tick_delay_ms(scene_due_ns, time.perf_counter_ns()))
 
             timer = QTimer()
-            timer.setInterval(20)
+            timer.setSingleShot(True)
+            timer.setTimerType(Qt.TimerType.PreciseTimer)
             timer.timeout.connect(tick)
-            timer.start()
+            timer.start(20)
             overlay.show()
             if not state["finishing"]:
+                # Some Windows GL drivers never initialize a QOpenGLWidget and
+                # Qt emits no error signal. Leave the remaining budget for CPU.
+                def check_initial_context():
+                    if not state["finishing"] and not state["ready"] and not overlay.isValid():
+                        finish("native_render_failed")
+
+                QTimer.singleShot(1000, check_initial_context)
                 app.exec()
             timer.stop()
         finally:
