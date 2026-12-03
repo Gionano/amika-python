@@ -13,7 +13,7 @@ from threading import current_thread
 from types import MappingProxyType
 
 from amika.audio.clock import PlaybackClock, PlaybackIdentity, PlaybackResult
-from .playback_motion import PlaybackMotionBridge
+from .playback_motion import PlaybackMotionBridge, PlaybackMotionError, progressive_cue
 from .speech_motion import SpeechMotionError, energy_at, validate_speech_cue
 
 
@@ -103,9 +103,11 @@ class PlaybackEvent:
     cue: Mapping | None = None
     played: bool | None = None
     reason: str | None = None
+    progressive: bool = False
+    mouth_level: float | None = None
 
 
-def _snapshot(value, identity):
+def _snapshot(value, identity, *, progressive=False):
     if type(value) is PlaybackClockSnapshot:
         value = asdict(value)
     fields = set(PlaybackClockSnapshot.__dataclass_fields__)
@@ -114,15 +116,16 @@ def _snapshot(value, identity):
     _integer(value["generation"], identity.generation, MAX_COUNTER)
     _integer(value["mute_revision"], identity.mute_revision, MAX_COUNTER)
     rate = _integer(value["sample_rate"], 1, 384000)
-    _integer(value["voice_frames"], 1, rate * 30)
-    _integer(value["before_frames"], 0, round(rate * .4))
-    _integer(value["after_frames"], 0, round(rate * .4))
-    total = value["voice_frames"] + value["before_frames"] + value["after_frames"]
-    _integer(value["processed_frames"], 0, total)
     for name in ("generation_ended", "drained", "owned"):
         if type(value[name]) is not bool:
             raise PlaybackEventError("PCM clock flags must be booleans.")
-    if value["drained"] and value["processed_frames"] != total:
+    open_stream = progressive and not value["generation_ended"]
+    _integer(value["voice_frames"], 0 if open_stream else 1, rate * 30)
+    _integer(value["before_frames"], 0, round(rate * .4))
+    _integer(value["after_frames"], 0, round(rate * .4))
+    total = value["voice_frames"] + value["before_frames"] + value["after_frames"]
+    _integer(value["processed_frames"], 0, total - value["after_frames"] if open_stream else total)
+    if value["drained"] and (open_stream or value["processed_frames"] != total):
         raise PlaybackEventError("Drain cannot precede the final PCM frame.")
     if value["owned"] and (value["generation"] != identity.generation
             or value["mute_revision"] != identity.mute_revision):
@@ -173,7 +176,8 @@ def _plain(value):
 
 
 def _wire(event):
-    value = {"version": 1, "operation": event.operation, "model_session": event.model_session,
+    value = {"version": 2 if event.progressive else 1, "operation": event.operation,
+        "model_session": event.model_session,
         "sequence": event.sequence, "identity": asdict(event.identity), "clock": asdict(event.clock)}
     if event.operation == "begin":
         value["cue"] = _plain(event.cue)
@@ -181,6 +185,8 @@ def _wire(event):
         value.update(played=event.played, reason=event.reason)
     elif event.operation == "cancel":
         value["reason"] = event.reason
+    elif event.progressive and event.operation == "position":
+        value["mouth_level"] = event.mouth_level
     return value
 
 
@@ -188,11 +194,18 @@ def validate_playback_event(value):
     """Return owned immutable event data before touching any clock/controller."""
     if type(value) is PlaybackEvent:
         try:
+            if (type(value.progressive) is not bool or value.mouth_level is not None
+                    and not (value.progressive and value.operation == "position")):
+                raise PlaybackEventError("Unsupported progressive playback fields.")
             value = _wire(value)
         except (TypeError, ValueError, UnicodeError, RecursionError):
             raise PlaybackEventError("Playback DTO cannot be serialized safely.") from None
     if not isinstance(value, Mapping):
         raise PlaybackEventError("A playback event mapping is required.")
+    version = value.get("version")
+    if type(version) is not int or version not in (1, 2):
+        raise PlaybackEventError("Unsupported playback event fields/version.")
+    progressive = version == 2
     operation = value.get("operation")
     fields = {"version", "operation", "model_session", "sequence", "identity", "clock"}
     if operation == "begin":
@@ -201,21 +214,34 @@ def validate_playback_event(value):
         fields.update(("played", "reason"))
     elif operation == "cancel":
         fields.add("reason")
-    elif operation != "position":
+    elif operation == "position":
+        if progressive:
+            fields.add("mouth_level")
+    else:
         raise PlaybackEventError("Unsupported playback event operation.")
-    if set(value) != fields or type(value.get("version")) is not int or value["version"] != 1:
+    if set(value) != fields:
         raise PlaybackEventError("Unsupported playback event fields/version.")
     session = _integer(value["model_session"], 1, MAX_COUNTER)
     sequence = _integer(value["sequence"], 1, MAX_COUNTER)
     identity = _identity(value["identity"])
-    clock = _snapshot(value["clock"], identity)
-    cue = None
+    clock = _snapshot(value["clock"], identity, progressive=progressive)
+    cue = mouth_level = None
     played = reason = None
     if operation in ("begin", "position"):
         if not clock.owned:
             raise PlaybackEventError("Playback progress requires the current PCM owner.")
         if operation == "begin":
-            cue = _cue(value["cue"], identity, clock)
+            if progressive:
+                try:
+                    cue = progressive_cue(value["cue"], identity)
+                except PlaybackMotionError as error:
+                    raise PlaybackEventError(str(error)) from None
+            else:
+                cue = _cue(value["cue"], identity, clock)
+        elif progressive:
+            mouth_level = _time(value["mouth_level"])
+            if mouth_level > 1:
+                raise PlaybackEventError("Progressive mouth level must be normalized.")
     elif operation == "finish":
         played, reason = value["played"], _reason(value["reason"])
         if type(played) is not bool or clock.owned:
@@ -230,7 +256,8 @@ def validate_playback_event(value):
             raise PlaybackEventError("Failed playback requires actual generation invalidation.")
     else:
         reason = _reason(value["reason"])
-    event = PlaybackEvent(operation, session, sequence, identity, clock, cue, played, reason)
+    event = PlaybackEvent(operation, session, sequence, identity, clock, cue, played, reason,
+                          progressive, mouth_level)
     try:
         raw = json.dumps(_wire(event), allow_nan=False, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError, UnicodeError, RecursionError):
@@ -254,16 +281,21 @@ def clock_snapshot(clock, identity):
         "sample_rate": clock.sample_rate, "voice_frames": clock.voice_frames,
         "before_frames": clock.before_frames, "after_frames": clock.after_frames,
         "processed_frames": clock.processed_frames, "generation_ended": clock._generation_ended,
-        "drained": clock._drained, "owned": clock.current(identity)}, identity)
+        "drained": clock._drained, "owned": clock.current(identity)}, identity,
+        progressive=clock.progressive)
 
 
 def playback_event(operation, clock, identity, *, model_session, sequence,
-                   cue=None, result=None, reason="avatar_detached"):
+                   cue=None, result=None, reason="avatar_detached", progressive=False,
+                   mouth_level=None):
     """Build one event from the existing player clock without acknowledging it."""
     identity = _identity(identity)
-    value = {"version": 1, "operation": operation, "model_session": model_session,
-        "sequence": sequence, "identity": asdict(identity),
-        "clock": asdict(clock_snapshot(clock, identity))}
+    snapshot = clock_snapshot(clock, identity)
+    if type(progressive) is not bool or progressive != clock.progressive:
+        raise PlaybackEventError("Playback event mode differs from the device clock.")
+    value = {"version": 2 if progressive else 1, "operation": operation,
+             "model_session": model_session, "sequence": sequence, "identity": asdict(identity),
+             "clock": asdict(snapshot)}
     if operation == "begin":
         value["cue"] = cue
     elif operation == "finish":
@@ -272,6 +304,8 @@ def playback_event(operation, clock, identity, *, model_session, sequence,
         value.update(played=result.played, reason=result.reason)
     elif operation == "cancel":
         value["reason"] = reason
+    if mouth_level is not None or (progressive and operation == "position"):
+        value["mouth_level"] = mouth_level
     return validate_playback_event(value)
 
 
@@ -282,6 +316,7 @@ class PlaybackAvatarSample:
     speaking: bool
     identity: PlaybackIdentity | None
     mouth_level: float
+    emotion: str = "netral"
 
 
 class PlaybackEventMirror:
@@ -295,6 +330,7 @@ class PlaybackEventMirror:
         self._active = None
         self._shape = None
         self._cue = None
+        self._mouth_level = 0.
         self._sequence = self._highest_generation = self._highest_mute = 0
         self._wall = None
         self._retired = False
@@ -316,14 +352,26 @@ class PlaybackEventMirror:
             raise PlaybackEventError("Animation wall time cannot move backwards.")
         return wall
 
-    def _copy_clock(self, snapshot, identity):
+    def _copy_clock(self, snapshot, identity, progressive):
         clock = self.clock
         for field in ("generation", "mute_revision", "sample_rate", "voice_frames",
                 "before_frames", "after_frames", "processed_frames"):
             setattr(clock, field, getattr(snapshot, field))
         clock.identity = identity if snapshot.owned else None
+        clock.progressive = progressive
         clock._generation_ended = snapshot.generation_ended
         clock._drained = snapshot.drained
+
+    def _shape_matches(self, event):
+        if event.progressive != self.clock.progressive:
+            return False
+        if not event.progressive:
+            return event.clock.shape == self._shape
+        current, incoming = self.clock, event.clock
+        return ((incoming.sample_rate, incoming.before_frames, incoming.after_frames)
+                == (current.sample_rate, current.before_frames, current.after_frames)
+                and (incoming.voice_frames == current.voice_frames if current._generation_ended
+                     else incoming.voice_frames >= current.voice_frames))
 
     def handle(self, value, *, wall_time):
         event = validate_playback_event(value)
@@ -336,21 +384,23 @@ class PlaybackEventMirror:
                 return False
         elif self._active != event.identity:
             return False
-        elif event.clock.shape != self._shape or event.clock.processed_frames < self.clock.processed_frames:
+        elif not self._shape_matches(event) or event.clock.processed_frames < self.clock.processed_frames:
             raise PlaybackEventError("The selected PCM shape or consumed position changed.")
         elif ((self.clock._generation_ended and not event.clock.generation_ended)
                 or (self.clock._drained and not event.clock.drained)):
             raise PlaybackEventError("PCM completion flags cannot move backwards.")
         try:
-            self._copy_clock(event.clock, event.identity)
+            self._copy_clock(event.clock, event.identity, event.progressive)
             if event.operation == "begin":
                 accepted = self.bridge.begin(self.clock, event.identity, event.cue,
                     model_session=self.model_session, wall_time=wall)
                 if accepted:
                     self._active, self._shape, self._cue = event.identity, event.clock.shape, event.cue
             elif event.operation == "position":
+                # Schedule progressive pose windows on render frames. Audio
+                # IPC can keep advancing while the avatar surface is hidden.
                 accepted = self.bridge.sample(self.clock, event.identity,
-                    model_session=self.model_session, wall_time=wall) is not None
+                    model_session=self.model_session, wall_time=wall, queue_cue=not event.progressive) is not None
             elif event.operation == "finish":
                 accepted = self.bridge.finish(self.clock,
                     PlaybackResult(event.identity, event.played, event.reason),
@@ -371,20 +421,28 @@ class PlaybackEventMirror:
         self._highest_generation = max(self._highest_generation, event.clock.generation)
         self._highest_mute = max(self._highest_mute, event.clock.mute_revision)
         self._sequence, self._wall = event.sequence, wall
+        self._mouth_level = event.mouth_level if event.mouth_level is not None else 0.
         return True
 
     def sample(self, *, wall_time):
         wall = self._check(wall_time)
         try:
-            result = self.bridge.sample(self.clock, model_session=self.model_session, wall_time=wall)
+            result = self.bridge.sample(self.clock, model_session=self.model_session, wall_time=wall,
+                voice_level=self._mouth_level)
         except Exception:
             self._retired = True
             raise
-        mouth = energy_at(self._cue["rhythm"], result.voice_position) \
-            if result.speaking and self._cue is not None else 0.
+        cue = self._cue if result.speaking else None
+        mouth = 0.
+        if cue is not None:
+            if not self.clock.progressive:
+                mouth = energy_at(cue["rhythm"], result.voice_position)
+            elif self.clock.processed_frames < self.clock.before_frames + self.clock.voice_frames:
+                mouth = self._mouth_level
+        emotion = cue["emotion"] if cue is not None else "netral"
         self._wall = wall
         return PlaybackAvatarSample(result.time, result.voice_position, result.speaking,
-            result.identity, min(1., max(0., mouth)))
+            result.identity, min(1., max(0., mouth)), emotion)
 
     def close(self, *, wall_time):
         if current_thread() is not self._thread:

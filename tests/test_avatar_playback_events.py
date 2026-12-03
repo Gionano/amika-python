@@ -12,11 +12,13 @@ from amika.avatar.playback_events import (
     PlaybackEventError, PlaybackEventMirror, clock_snapshot, event_to_wire,
     playback_event, validate_playback_event,
 )
+from amika.avatar.speech_motion import SpeechMotionController
 
 
 class Controller:
     def __init__(self, *, accepted=True):
         self.queued, self.cancelled = [], []
+        self.voiced = []
         self.accepted = accepted
 
     def queue(self, cue):
@@ -28,6 +30,9 @@ class Controller:
 
     def reset(self):
         self.queued.clear()
+
+    def observe_progressive_voice(self, time, level):
+        self.voiced.append((time, level))
 
 
 def cue():
@@ -373,3 +378,96 @@ def test_cross_thread_mirror_use_rejects_before_clock_or_controller_mutation():
     assert not thread.is_alive() and len(failures) == 1
     assert mirror.identity is None and not speech.queued
     assert mirror.handle(packet, wall_time=0)
+
+
+def progressive_event(operation, clock, token, sequence, **values):
+    return playback_event(operation, clock, token, model_session=1, sequence=sequence,
+                          progressive=True, **values)
+
+
+def test_progressive_feed_keeps_one_owner_and_uses_only_consumed_mouth_values():
+    speech, banks, clock = Controller(), Controller(), PlaybackClock()
+    mirror = PlaybackEventMirror(speech, banks)
+    token = clock.begin("t", "s", "a", sample_rate=1000, voice_frames=0,
+                        pause_before_ms=50, pause_after_ms=100, progressive=True)
+    cue_data = {"emotion": "senang", "stage": "surface", "partId": "one", "register": "warm"}
+    start = progressive_event("begin", clock, token, 1, cue=cue_data)
+    assert event_to_wire(start)["version"] == 2
+    assert mirror.handle(start, wall_time=0)
+    clock.grow(token, 200)
+    clock.advance(token, 50)
+    assert mirror.handle(progressive_event("position", clock, token, 2, mouth_level=.9), wall_time=.05)
+    sample = mirror.sample(wall_time=.06)
+    assert not sample.speaking and sample.mouth_level == 0 and not speech.queued
+    assert not speech.voiced
+    clock.advance(token, 150)
+    assert mirror.handle(progressive_event("position", clock, token, 3, mouth_level=.3), wall_time=.1)
+    sample = mirror.sample(wall_time=.18)
+    assert sample.speaking and sample.identity == token and sample.emotion == "senang"
+    assert sample.voice_position == .1 and sample.mouth_level == .3
+    assert [item["endAt"] for item in speech.queued] == [.2]
+    clock.grow(token, 500)
+    clock.advance(token, 300)
+    assert mirror.handle(progressive_event("position", clock, token, 4, mouth_level=.6), wall_time=.2)
+    sample = mirror.sample(wall_time=.21)
+    assert sample.speaking and sample.voice_position == .25 and sample.mouth_level == .6
+    assert speech.queued == banks.queued
+    assert speech.voiced == [(.1, .3), (.25, .6)] and not banks.voiced
+    assert [(item["startAt"], item["endAt"]) for item in speech.queued] == [(0, .2), (.2, .5)]
+    # A final snapshot can supersede an unsent/coalesced position update.
+    clock.grow(token, 600)
+    clock.generation_ended(token)
+    clock.advance(token, 750, drained=True)
+    result = clock.acknowledge(token)
+    assert mirror.handle(progressive_event("finish", clock, token, 5, result=result), wall_time=.3)
+    sample = mirror.sample(wall_time=.3)
+    assert sample.time == .6 and sample.identity is None and sample.mouth_level == 0
+    assert clock_snapshot(mirror.clock, token).voice_frames == 600
+
+
+def test_progressive_gestures_continue_when_the_pcm_prefix_stops_growing():
+    speech = SpeechMotionController(random_source=lambda: .1)
+    mirror, clock = PlaybackEventMirror(speech), PlaybackClock()
+    token = clock.begin("turn", "speech", "part", sample_rate=1000,
+                        voice_frames=2400, progressive=True)
+    assert mirror.handle(progressive_event("begin", clock, token, 1,
+        cue={"emotion": "netral"}), wall_time=0)
+
+    for sequence, frames in enumerate(range(20, 2201, 20), start=2):
+        seconds = frames / 1000
+        clock.advance(token, frames)
+        level = .8 if frames >= 200 else 0.
+        assert mirror.handle(progressive_event("position", clock, token, sequence,
+            mouth_level=level), wall_time=seconds)
+        speech.update(mirror.sample(wall_time=seconds).time, .02)
+
+    first, second = speech.cues[0]["gestures"]
+    assert first.start == .2
+    assert second.start > first.start + first.duration
+    assert first.kind != second.kind
+
+
+@pytest.mark.parametrize("field,invalid", [("voice_frames", 199), ("sample_rate", 2000),
+    ("after_frames", 101), ("processed_frames", 251), ("drained", True)])
+def test_progressive_clock_shape_rejections_do_not_mutate_renderer(field, invalid):
+    clock = PlaybackClock()
+    token = clock.begin("t", "s", "a", sample_rate=1000, voice_frames=200,
+                        pause_before_ms=50, pause_after_ms=100, progressive=True)
+    mirror = PlaybackEventMirror(Controller())
+    assert mirror.handle(progressive_event("begin", clock, token, 1, cue={"emotion": "malu"}), wall_time=0)
+    snapshot = clock_snapshot(mirror.clock, token)
+    valid = progressive_event("position", clock, token, 2, mouth_level=0.)
+    wire = event_to_wire(valid)
+    wire["clock"][field] = invalid
+    with pytest.raises(PlaybackEventError):
+        mirror.handle(wire, wall_time=.1)
+    assert clock_snapshot(mirror.clock, token) == snapshot
+    assert mirror.handle(valid, wall_time=.1)
+
+
+@pytest.mark.parametrize("mouth_level", [None, True, float("nan"), -.1, 1.1])
+def test_progressive_positions_require_normalized_amplitude(mouth_level):
+    clock = PlaybackClock()
+    token = clock.begin("t", "s", "a", sample_rate=1000, voice_frames=200, progressive=True)
+    with pytest.raises(PlaybackEventError):
+        progressive_event("position", clock, token, 1, mouth_level=mouth_level)
