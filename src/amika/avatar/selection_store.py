@@ -18,7 +18,8 @@ import re
 import stat
 
 from amika.core.files import StorageError, atomic_write, recover_writer_lock, writer_lock
-from amika.setup.progress import PROGRESS_LIMIT, STEP_NAMES, _decode_progress, _encode_progress
+from amika.setup.progress import (PROGRESS_LIMIT, REQUIRED_SETUP_STEPS, STEP_NAMES,
+                                  _decode_progress, _encode_progress)
 from . import renderer_selection as preferences
 from .model import ModelValidationError, validate_model
 from .physics import _DirectoryInformation, _directory_api
@@ -394,7 +395,7 @@ def update_setup_progress(root, *, complete=None, values=None, invalidate=(),
         if expected_avatar is not None:
             selected = preferences._decode_renderer(_read_file(*transaction.files["avatar-renderer.json"]))
             if (expected_avatar != _revision(current["avatarPath"], selected)
-                    or any(step not in current["completedSteps"] for step in STEP_NAMES[:-1])):
+                    or not REQUIRED_SETUP_STEPS.issubset(current["completedSteps"])):
                 raise AvatarSelectionConflict()
             if complete in current["completedSteps"]:
                 return current
