@@ -14,6 +14,7 @@ import os
 from pathlib import Path, PureWindowsPath
 import socket
 import struct
+import sys
 import threading
 import time
 
@@ -134,9 +135,11 @@ def _inspect_descriptor(descriptor, *, module_factory=import_binding):
 def _run_preflight(channel):
     """Spawn target. Vendor stdout/stderr and private asset paths stay discarded."""
     try:
-        with open(os.devnull, "w") as sink:
-            os.dup2(sink.fileno(), 1)
-            os.dup2(sink.fileno(), 2)
+        sink = open(os.devnull, "w", encoding="utf-8")
+        os.dup2(sink.fileno(), 1)
+        os.dup2(sink.fileno(), 2)
+        sys.stdout = sink
+        sys.stderr = sink
         if os.name == "nt":
             import ctypes
             # Do not allow malformed native assets to open a crash dialog.

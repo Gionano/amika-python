@@ -337,3 +337,25 @@ def test_unvalidated_descriptor_and_unbounded_timeout_fail_before_start(monkeypa
         preflight.NativeModelPreflight(descriptor)
     with pytest.raises(ValueError):
         preflight.NativeModelPreflight(descriptor, timeout=float("inf"))
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows detached console regression")
+@pytest.mark.parametrize("module_name", ["amika.avatar.preflight", "amika.avatar.core_preflight"])
+def test_detached_preflight_worker_exits_zero_after_stdout_output(module_name):
+    import subprocess
+    import sys
+
+    code = (
+        "import importlib, socket\n"
+        f"mod = importlib.import_module({module_name!r})\n"
+        "a, b = socket.socketpair()\n"
+        "a.close()\n"
+        "mod._run_preflight(b)\n"
+        "print('vendor banner')\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-B", "-c", code],
+        close_fds=True,
+        creationflags=subprocess.DETACHED_PROCESS,
+    )
+    assert proc.wait(timeout=15) == 0
