@@ -22,14 +22,26 @@ def _path(value):
     return str(path)
 
 
+def compatibility_selection(mode="legacy"):
+    """Map the automatic or CPU-only compatibility choice to its saved form."""
+    if mode == "legacy":
+        return {"backend": "legacy"}
+    if mode == "software":
+        return {"backend": "legacy", "graphics": "software"}
+    raise ValueError("Unknown compatibility graphics mode.")
+
+
 def renderer_selection(value=None):
     """Pure exact DTO admission; imports never search for native assets."""
     if value is None:
-        return {"backend": "legacy"}
+        return compatibility_selection()
     if not isinstance(value, Mapping):
         raise ValueError("Renderer selection must be an object.")
-    if value.get("backend") == "legacy" and set(value) == {"backend"}:
-        return {"backend": "legacy"}
+    if value.get("backend") == "legacy":
+        selected = compatibility_selection(value.get("graphics", "legacy"))
+        if selected.keys() != value.keys():
+            raise ValueError("Invalid compatibility renderer selection fields.")
+        return selected
     fields = {"backend", "core_dll", "core_sha256", "shader_dir", "bank_directory", "bank", "framing"}
     if set(value) != fields or value["backend"] != "native-core":
         raise ValueError("Invalid renderer selection fields.")

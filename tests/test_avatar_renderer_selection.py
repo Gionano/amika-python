@@ -91,7 +91,9 @@ def test_pure_selection_never_searches_files_and_returns_independent_data(tmp_pa
 
 
 @pytest.mark.parametrize("value", [False, True, 7, "legacy", [], {"backend": "unknown"},
-    {"backend": "legacy", "core_dll": "unselected"}, {"backend": "native-core"}])
+    {"backend": "legacy", "core_dll": "unselected"}, {"backend": "native-core"},
+    {"backend": "legacy", "graphics": "legacy"}, {"backend": "legacy", "graphics": False},
+    {"backend": "legacy", "graphics": "software", "dll": "unselected"}])
 def test_unknown_or_incomplete_selection_rejects_without_assets(value):
     with pytest.raises(ValueError):
         preferences.renderer_selection(value)
@@ -298,7 +300,7 @@ def test_failed_atomic_replace_preserves_previous_data_and_cleans_temporary_file
     previous = b"previous bytes remain recoverable"
     path.write_bytes(previous)
 
-    def reject(temporary, destination):
+    def reject(temporary, destination, *, sharing_wait):
         assert destination == path and temporary.read_bytes().startswith(b'{"version":1,')
         raise OSError("Synthetic replace failed")
 
@@ -333,6 +335,18 @@ def test_legacy_save_is_explicit_atomic_and_can_replace_corrupt_preferences(tmp_
     assert preferences.save_renderer_selection(tmp_path, {"backend": "legacy"}) == {"backend": "legacy"}
     assert preferences.read_renderer_selection(tmp_path) == {"backend": "legacy"}
     assert json.loads(path.read_bytes()) == {"version": 1, "selection": {"backend": "legacy"}}
+
+
+def test_software_save_and_restore_automatic_on_existing_profile(tmp_path):
+    path = tmp_path / "avatar-renderer.json"
+    automatic = {"backend": "legacy"}
+    software = {"backend": "legacy", "graphics": "software"}
+    path.write_text(json.dumps({"version": 1, "selection": automatic}), encoding="utf-8")
+    assert preferences.read_renderer_selection(tmp_path) == automatic
+    for selection in (software, automatic):
+        assert preferences.save_renderer_selection(tmp_path, selection) == selection
+        assert preferences.read_renderer_selection(tmp_path) == selection
+        assert json.loads(path.read_bytes()) == {"version": 1, "selection": selection}
 
 
 def test_read_returns_independent_exact_mapping(tmp_path):
