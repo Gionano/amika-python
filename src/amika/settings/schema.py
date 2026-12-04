@@ -40,7 +40,7 @@ VISION_IMAGE_FIELDS = {
 _VISION_FIELDS = {**VISION_ANALYSIS_FIELDS, **VISION_IMAGE_FIELDS}
 PROFILE_FIELDS = ("id", "adapter", "baseUrl", "apiKeyEnv", "flags", "headerNames", "bodyExtras", "omitParams", "capabilities", "anthropicVersion", "defaultMaxTokens", "models")
 MODEL_FIELDS = ("flags", "capabilities", "bodyExtras", "omitParams", "anthropicVersion", "defaultMaxTokens")
-PARAMS = ("temperature", "maxTokens", "json", "language", "prompt", "voice", "format", "bodyExtras", "omitParams", "topP", "latency", "prosody", "expression", "inlineTags", "speechStyle", "debug", "elevenLabs")
+PARAMS = ("temperature", "maxTokens", "json", "language", "prompt", "voice", "format", "bodyExtras", "omitParams", "topP", "latency", "progressivePlayback", "prosody", "expression", "inlineTags", "speechStyle", "debug", "elevenLabs")
 UNSAFE_KEYS = {"__proto__", "constructor", "prototype", "safety", "moderation", "selfiemoderation", "persona", "personality", "system", "instructions", "messages", "tools", "toolchoice"}
 EMOTIONS = set("terkejut marah bingung jengkel malu kesal sedih kagum sayang jahil penasaran netral senang shy neutral happy sad angry excited calm nervous confident surprised satisfied delighted scared worried upset frustrated depressed empathetic embarrassed disgusted moved proud relaxed grateful curious sarcastic disdainful unhappy anxious hysterical indifferent uncertain doubtful confused disappointed regretful guilty ashamed jealous envious hopeful optimistic pessimistic nostalgic lonely bored contemptuous sympathetic compassionate determined resigned".split())
 
@@ -259,8 +259,9 @@ def validate_tts_params(params):
         invalid()
     if "latency" in params and params["latency"] not in ("normal", "balanced", "low"):
         invalid()
-    if "debug" in params and type(params["debug"]) is not bool:
-        invalid()
+    for key in ("debug", "progressivePlayback"):
+        if key in params and type(params[key]) is not bool:
+            invalid()
     if "prosody" in params:
         _number_fields(params["prosody"], {"speed": (0.5, 2), "volume": (-20, 20)})
     if "speechStyle" in params:

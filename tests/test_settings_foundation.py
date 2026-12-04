@@ -253,6 +253,16 @@ def test_reference_tts_expression_and_memory_image_schema():
         validate_slot(slot)
 
 
+@pytest.mark.parametrize('value', [True, False, 'true', 1, None])
+def test_progressive_playback_is_an_optional_boolean_tts_param(value):
+    slot = {'profile': 'voice', 'model': 's1', 'params': {'progressivePlayback': value}}
+    if type(value) is bool:
+        assert validate_slot(slot)[0] == slot
+    else:
+        with pytest.raises(SettingsError):
+            validate_slot(slot)
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI CurrentUser check")
 def test_real_dpapi_current_user_roundtrip_and_tamper():
     plaintext = b"generated-secret-fixture-for-dpapi"
