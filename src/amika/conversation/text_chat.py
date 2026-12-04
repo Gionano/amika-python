@@ -11,7 +11,6 @@ from threading import Lock
 from amika.core.messages import Command, freeze
 from amika.conversation.coordinator import StageCleanupError, StageError, generate_conversation
 from amika.conversation.speech import SpeechPacket, SpeechSession, playback_reason
-from amika.audio.decode import MAX_VOICE_FRAMES, SAMPLE_RATE
 from amika.providers import ProviderError, ProviderRegistry
 from amika.providers.errors import ProviderCleanupError
 from amika.settings.service import SettingsService
@@ -240,6 +239,7 @@ class StreamMailbox:
         self._vision_context_published = False
         self._vision_background_published = False
         self._vision_invalidated_sources = set()
+        self._vision_invalidated_background_sources = set()
         self._vision_context_deadline = None
         if command.payload.get('vision') is not None:
             from amika.vision.exchange import VisionExchange
@@ -360,18 +360,24 @@ class StreamMailbox:
                 return False
             if self.vision_exchange is None or self._vision_context_published:
                 raise ProviderError('BAD_REQUEST')
-            if background and self._vision_context_deadline is not None and (
-                    time.monotonic() >= self._vision_context_deadline):
+            if background and ((self._vision_context_deadline is not None
+                    and time.monotonic() >= self._vision_context_deadline)
+                    or self._vision_invalidated_background_sources.intersection(self._vision_dependencies)):
                 return False
             self._vision_context_published = True
             self._vision_background_published = background
             return True
 
-    def invalidate_background_context(self):
-        """Monitor closure retires passive context without cancelling inspections."""
+    def invalidate_background_context(self, source=None):
+        """Retire automatic descriptions without cancelling requested inspections."""
+        if source is not None and (type(source) is not str or source not in ('screen', 'webcam')):
+            raise ProviderError('BAD_REQUEST')
         with self._lock:
-            self._vision_context_deadline = 0
-            cancel_reply = self._vision_background_published
+            if source is None:
+                self._vision_context_deadline = 0
+            else:
+                self._vision_invalidated_background_sources.add(source)
+            cancel_reply = self._vision_background_published and (source is None or source in self._vision_dependencies)
         if cancel_reply:
             self.cancel()
         return cancel_reply
@@ -407,6 +413,8 @@ class StreamMailbox:
             if context is not None:
                 sources = []
                 for item in context['sources']:
+                    if background and item['source'] in self._vision_invalidated_background_sources:
+                        continue
                     if item['source'] in self._vision_invalidated_sources:
                         if background:
                             continue
@@ -436,12 +444,14 @@ class StreamMailbox:
         with self._lock:
             return self._vision_context_deadline
 
-    def background_context_current(self):
+    def background_context_current(self, source=None):
         if self.is_set():
             return False
         with self._lock:
             return (not self._cancelled and (self._vision_context_deadline is None
-                    or time.monotonic() < self._vision_context_deadline))
+                    or time.monotonic() < self._vision_context_deadline)
+                    and source not in self._vision_invalidated_sources
+                    and source not in self._vision_invalidated_background_sources)
 
     def cancel(self):
         with self._lock:
@@ -489,10 +499,9 @@ class StreamMailbox:
         if self.is_set():
             return False
         if (type(packet) is not SpeechPacket or (packet.turn_id, packet.generation) != (self.turn_id, self.generation)
-                or type(packet.request_id) is not int or not 1 <= packet.request_id <= 2048
-                or type(packet.pcm) is not bytes or not packet.pcm or len(packet.pcm) % 2
-                or len(packet.pcm) > MAX_VOICE_FRAMES * 2 or packet.sample_rate != SAMPLE_RATE or packet.channels != 1):
+                or type(packet.request_id) is not int or not 1 <= packet.request_id <= 2048):
             raise ProviderError('BAD_RESPONSE')
+        packet.validate_audio()
         with self._lock:
             if not self._voice_enabled:
                 raise ProviderError('BAD_RESPONSE')
@@ -532,6 +541,10 @@ class StreamMailbox:
             reason = playback_reason(reason)
             if played and (not self._audio_claimed or reason != 'played' or self._cancelled or self._voice_muted):
                 return False
+            if played and self._admitted_audio.feed is not None:
+                _, sealed, cancelled = self._admitted_audio.feed.state()
+                if not sealed or cancelled:
+                    return False
             self._audio_result = (played, reason)
             if played and evidence is not None:
                 self.playback_evidence.append(freeze(dict(evidence)))
@@ -879,9 +892,8 @@ async def _vision_commentary_events(command, registry, mailbox):
 async def _chat_visual_context(messages, vision, mailbox, registry, router):
     """Route a frozen turn snapshot; fresh inspections never use passive cache."""
     selections, background = vision['selections'], vision['context']
-    if not mailbox.background_context_current():
-        background = None
-    observations = background['sources'] if background is not None else ()
+    observations = (tuple(item for item in background['sources'] if mailbox.background_context_current(item['source']))
+                    if background is not None else ())
     decision = await router.route(messages[-1]['content'], registry=registry, history=messages[:-1],
         availability={source: selected['active'] for source, selected in selections.items()},
         observations=observations, capture_sessions=selections, cancel_event=mailbox,
