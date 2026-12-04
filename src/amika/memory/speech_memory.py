@@ -49,6 +49,8 @@ def validate_packet_evidence(packet, evidence, playback_identity=None):
     """Native admission already proves stopped-worker ownership; verify its shape."""
     if type(packet) is not SpeechPacket or not isinstance(evidence, Mapping):
         return False
+    if packet.feed is not None and (not packet.feed.sealed or packet.feed.cancelled):
+        return False
     identifiers = {'turnId': packet.turn_id, 'speechId': packet.speech_id,
         'segmentId': packet.segment_id, 'requestId': packet.request_id,
         'partId': packet.cue['partId'], 'stage': packet.cue['stage']}
@@ -60,7 +62,7 @@ def validate_packet_evidence(packet, evidence, playback_identity=None):
             or evidence.get('generation_ended') is not True or evidence.get('drained') is not True
             or evidence.get('owned') is not False):
         return False
-    expected = (packet.sample_rate, len(packet.pcm) // (2 * packet.channels),
+    expected = (packet.sample_rate, packet.voice_frames,
         pause_frames(packet.pause_before_ms, packet.sample_rate),
         pause_frames(packet.pause_after_ms, packet.sample_rate))
     if tuple(evidence[key] for key in ('sample_rate', 'voice_frames', 'before_frames', 'after_frames')) != expected:
