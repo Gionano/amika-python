@@ -9,10 +9,21 @@ from pathlib import Path
 import time
 import uuid
 
+_DEFAULT_REPLACE_WAIT = .15
+
 
 class StorageError(RuntimeError):
-    def __init__(self, code="STORAGE"):
+    def __init__(self, code="STORAGE", *, operation=None, os_error=None):
         self.code = code
+        self.operation = (operation if type(operation) is str and operation in
+                          ("mkdir", "open", "write", "flush", "fsync", "close", "replace", "read", "lock") else None)
+        self.os_code = None
+        if isinstance(os_error, OSError):
+            for label, attribute in (("Windows", "winerror"), ("OS", "errno")):
+                value = getattr(os_error, attribute, None)
+                if type(value) is int and 0 <= value <= 0xFFFFFFFF:
+                    self.os_code = (label, value)
+                    break
         super().__init__({"STORAGE": "Application storage is unavailable.",
                           "LOCK_BUSY": "Another writer is active. Wait and retry.",
                           "LOCK_UNKNOWN": "Lock ownership cannot be verified. Preserve the lock and stop all writers.",
@@ -28,37 +39,47 @@ def read_bounded(path: Path, limit: int) -> bytes | None:
         return result
     except FileNotFoundError:
         return None
-    except OSError:
-        raise StorageError() from None
+    except OSError as error:
+        raise StorageError(operation="read", os_error=error) from None
 
 
-def _replace(temporary, path):
+def _replace(temporary, path, *, sharing_wait=_DEFAULT_REPLACE_WAIT):
     """Retry the same durable file after brief Windows delete-sharing locks."""
-    deadline = time.monotonic() + .15
-    for attempt in range(9):
+    started = time.monotonic()
+    while True:
         try:
             os.replace(temporary, path)
             return
         except OSError as error:
-            remaining = deadline - time.monotonic()
-            if (os.name != "nt" or getattr(error, "winerror", None) not in (5, 32, 33)
-                    or remaining <= 0 or attempt == 8):
+            code = getattr(error, "winerror", None)
+            if os.name != "nt" or code not in (5, 32, 33):
+                raise
+            wait = _DEFAULT_REPLACE_WAIT if code == 5 else sharing_wait
+            remaining = started + wait - time.monotonic()
+            if remaining <= 0:
                 raise
             time.sleep(min(.02, remaining))
 
 
-def atomic_write(path: Path, contents: bytes):
+def atomic_write(path: Path, contents: bytes, *, sharing_wait=_DEFAULT_REPLACE_WAIT):
     path = Path(path)
     temporary = path.with_name(path.name + ".tmp-" + uuid.uuid4().hex)
+    operation = "mkdir"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        operation = "open"
         with temporary.open("xb") as stream:
+            operation = "write"
             stream.write(contents)
+            operation = "flush"
             stream.flush()
+            operation = "fsync"
             os.fsync(stream.fileno())
-        _replace(temporary, path)
-    except OSError:
-        raise StorageError() from None
+            operation = "close"
+        operation = "replace"
+        _replace(temporary, path, sharing_wait=sharing_wait)
+    except OSError as error:
+        raise StorageError(operation=operation, os_error=error) from None
     finally:
         try:
             temporary.unlink(missing_ok=True)
@@ -82,8 +103,8 @@ def writer_lock(path: Path):
             os.fsync(stream.fileno())
     except FileExistsError:
         raise StorageError("LOCK_BUSY") from None
-    except OSError:
-        raise StorageError() from None
+    except OSError as error:
+        raise StorageError(operation="lock", os_error=error) from None
     try:
         if recovery.exists():
             raise StorageError("LOCK_BUSY")

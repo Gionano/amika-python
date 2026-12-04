@@ -1,9 +1,14 @@
 import asyncio
+from contextlib import contextmanager
+import errno
+from pathlib import Path
 import threading
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
-from amika.core import AppPaths, Command, Supervisor, ServiceState
+from amika.core import AppPaths, Command, Supervisor, ServiceState, files
 from amika.core import AsyncWorker, WorkerBusy
 from amika.core.files import StorageError, atomic_write, read_bounded, writer_lock
 from amika.core.lifecycle import StartupError
@@ -28,6 +33,95 @@ def test_atomic_write_and_bounded_read(tmp_path):
     with pytest.raises(StorageError, match="size limit"):
         read_bounded(path, 3)
     assert list(path.parent.glob("*.tmp-*")) == []
+
+
+@pytest.mark.parametrize("operation", ("open", "write", "flush", "close"))
+def test_atomic_write_reports_temporary_stream_errors(tmp_path, monkeypatch, operation):
+    path = tmp_path / "state.json"
+    path.write_bytes(b"original")
+    original_open = Path.open
+    error = OSError(errno.ENOSPC, "fixture private error", str(path))
+
+    @contextmanager
+    def open_temporary(temporary, *args, **kwargs):
+        if operation == "open":
+            raise error
+        with original_open(temporary, *args, **kwargs) as stream:
+            intercepted = Mock(wraps=stream)
+            if operation in ("write", "flush"):
+                getattr(intercepted, operation).side_effect = error
+            yield intercepted
+        if operation == "close":
+            raise error
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "open", open_temporary)
+        with pytest.raises(StorageError) as caught:
+            atomic_write(path, b"replacement")
+
+    assert caught.value.code == "STORAGE"
+    assert caught.value.operation == operation
+    assert caught.value.os_code == ("OS", errno.ENOSPC)
+    assert str(caught.value) == "Application storage is unavailable."
+    assert path.read_bytes() == b"original"
+    assert list(tmp_path.glob("*.tmp-*")) == []
+
+
+@pytest.mark.parametrize("operation", ("fsync", "replace"))
+def test_atomic_write_reports_fsync_and_replace_separately(tmp_path, monkeypatch, operation):
+    path = tmp_path / "state.json"
+    path.write_bytes(b"original")
+
+    def fail(*args, **kwargs):
+        error = OSError(errno.EACCES, "fixture private error", str(path))
+        error.winerror = 32
+        raise error
+
+    monkeypatch.setattr("amika.core.files.os.fsync" if operation == "fsync" else "amika.core.files._replace", fail)
+    with pytest.raises(StorageError) as caught:
+        atomic_write(path, b"replacement")
+
+    assert caught.value.operation == operation
+    assert caught.value.os_code == ("Windows", 32)
+    assert "private" not in str(caught.value)
+    assert path.read_bytes() == b"original"
+    assert list(tmp_path.glob("*.tmp-*")) == []
+
+
+def test_storage_error_ignores_unrecognized_stage_and_invalid_os_codes():
+    error = OSError("fixture private error")
+    error.winerror = True
+    error.errno = -1
+    storage = StorageError(operation="private fixture string", os_error=error)
+    assert storage.operation is None
+    assert storage.os_code is None
+
+
+def test_atomic_write_retries_the_same_file_through_windows_sharing_conflict(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    path.write_bytes(b"previous")
+    elapsed, attempts = 0.0, []
+    original_os = files.os
+
+    def sleep(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+
+    def replace(temporary, target):
+        attempts.append(temporary)
+        if elapsed < .4:
+            error = PermissionError(errno.EACCES, "fixture sharing violation")
+            error.winerror = 32
+            raise error
+        original_os.replace(temporary, target)
+
+    monkeypatch.setattr(files, "os", SimpleNamespace(name="nt", replace=replace, fsync=original_os.fsync))
+    monkeypatch.setattr(files, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep))
+    atomic_write(path, b"updated", sharing_wait=1.25)
+
+    assert .4 <= elapsed < 1.25
+    assert len(attempts) > 9 and len(set(attempts)) == 1
+    assert path.read_bytes() == b"updated" and list(tmp_path.iterdir()) == [path]
 
 
 def test_writer_lock_never_reclaims_unknown_writer(tmp_path):
