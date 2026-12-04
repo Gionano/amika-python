@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from amika.core import AppPaths
-from amika.core.files import StorageError, recover_writer_lock, writer_lock
+from amika.core.files import StorageError, atomic_write, recover_writer_lock, writer_lock
 from amika.settings import SecretStore, SettingsService, RecoveryRequired
 
 
@@ -54,6 +54,43 @@ def run_crash(path, stage):
                             cwd=Path(__file__).resolve().parents[1], env=env,
                             capture_output=True, timeout=15)
     assert result.returncode == 17, result.stderr.decode("utf8", errors="replace")
+
+
+def test_fish_playback_save_only_publishes_settings_under_original_locks(tmp_path, monkeypatch):
+    settings = service(tmp_path / "state")
+    origin = "wss://voice.invalid"
+    credential = {"apiKey": "saved-fish-fixture-credential"}
+    slot = {"profile": "fish", "model": "s3-pro", "params": {"voice": "fixture-voice"}}
+    saved = settings.save_form("voice", {
+        "profiles": {"fish": {"adapter": "fishAudio", "baseUrl": origin + "/v1/tts"}},
+        "slots": {"tts": slot},
+        "secrets": {"fish": {"origin": origin, "values": credential}},
+        "preferences": {"voiceEnabled": True},
+    }, 0)
+    secret_file = settings.paths.secrets_file
+    encrypted = secret_file.read_bytes()
+    phases = []
+    writes = []
+    settings.transaction.crash_hook = phases.append
+
+    def only_write_settings(path, contents, **options):
+        assert path == settings.paths.settings_file
+        for locked in (settings.transaction.service_lock, path, secret_file):
+            assert locked.with_name(locked.name + ".lock").is_file()
+        writes.append(path)
+        atomic_write(path, contents, **options)
+
+    monkeypatch.setattr("amika.settings.transaction.atomic_write", only_write_settings)
+    slot["params"]["progressivePlayback"] = True
+    updated = settings.save_form("voice", {"slots": {"tts": slot}}, saved["version"])
+
+    assert updated["version"] == saved["version"] + 1
+    assert settings.read()["slots"]["tts"] == slot
+    assert secret_file.read_bytes() == encrypted
+    assert settings.secrets.get("fish", origin) == credential
+    assert writes == [settings.paths.settings_file]
+    assert not phases
+    assert not settings.transaction.journal.exists()
 
 
 @pytest.mark.parametrize("stage", ["prepared", "secrets.dat", "settings.json", "committed"])

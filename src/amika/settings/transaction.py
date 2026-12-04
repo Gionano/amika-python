@@ -8,17 +8,33 @@ import base64
 from contextlib import ExitStack
 import json
 
-from amika.core.files import atomic_write, read_bounded, recover_writer_lock, writer_lock
+from amika.core.files import StorageError, atomic_write, read_bounded, recover_writer_lock, writer_lock
 from .schema import SETTINGS_LIMIT, SettingsError, validate_document
 from .secrets import SECRET_LIMIT
 
 JOURNAL_LIMIT = 3 * 1024 * 1024
+_SETTINGS_SHARING_WAIT = 1.25
 
 
 class RecoveryRequired(SettingsError):
     def __init__(self):
         super().__init__("RECOVERY_REQUIRED")
         self.args = ("Settings transaction needs explicit local recovery. Preserve its journal and stop all writers.",)
+
+
+class SettingsWriteError(StorageError):
+    """A save failure may report its phase and OS code without exposing a path."""
+
+    def __init__(self, phase, error):
+        super().__init__()
+        self.diagnostic = phase, error.operation, error.os_code
+
+
+def _publish(path, contents, phase):
+    try:
+        atomic_write(path, contents, sharing_wait=_SETTINGS_SHARING_WAIT)
+    except StorageError as error:
+        raise SettingsWriteError(phase, error) from None
 
 
 class SettingsTransaction:
@@ -107,7 +123,7 @@ class SettingsTransaction:
                         if record["before"] is None:
                             path.unlink(missing_ok=True)
                         else:
-                            atomic_write(path, record["before"])
+                            atomic_write(path, record["before"], sharing_wait=_SETTINGS_SHARING_WAIT)
             self.journal.unlink()
             return True
         except RecoveryRequired:
@@ -123,27 +139,33 @@ class SettingsTransaction:
         with self.locks(recover_dead=explicit):
             return self.recover_locked() or (explicit and had_locks)
 
+    def commit_settings_locked(self, settings_contents):
+        """Publish a settings-only change while the caller holds the transaction locks."""
+        _publish(self.paths.settings_file, settings_contents, "settings")
+
     def commit_locked(self, settings_contents, secret_contents):
-        """Publish both images; committed marker is written before deleting journal."""
+        """Publish changed images; mark them committed before deleting the journal."""
         images = {"settings.json": settings_contents, "secrets.dat": secret_contents}
         records = {name: {"before": self._encode(read_bounded(path, limit)), "after": self._encode(images[name])}
                    for name, (path, limit) in self.files.items()}
         journal = {"format": 1, "state": "prepared", "files": records}
         try:
-            atomic_write(self.journal, json.dumps(journal).encode("ascii"))
+            _publish(self.journal, json.dumps(journal).encode("ascii"), "prepare_journal")
             self.crash_hook("prepared")
             # Protect credentials first; the public settings origin never points
             # at new credentials until their encrypted file is durable.
             for name in ("secrets.dat", "settings.json"):
-                path, _ = self.files[name]
-                contents = images[name]
-                if contents is None:
-                    path.unlink(missing_ok=True)
-                else:
-                    atomic_write(path, contents)
+                record = records[name]
+                if record["before"] != record["after"]:
+                    path, _ = self.files[name]
+                    contents = images[name]
+                    if contents is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        _publish(path, contents, "settings" if name == "settings.json" else "credentials")
                 self.crash_hook(name)
             journal["state"] = "committed"
-            atomic_write(self.journal, json.dumps(journal).encode("ascii"))
+            _publish(self.journal, json.dumps(journal).encode("ascii"), "commit_journal")
             self.crash_hook("committed")
             self.journal.unlink()
             self.crash_hook("cleaned")
