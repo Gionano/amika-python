@@ -68,6 +68,36 @@ def test_vision_capture_options_survive_reopen_sparse_save_and_skip(service):
     assert cleared['vision'] == {**saved['vision'], 'cameraFingerprint': None}
 
 
+def test_enabling_local_vision_without_a_provider_keeps_permissions_separate(service):
+    saved = service.save_form('vision', {'preferences': {'visionEnabled': True}}, 0)
+    assert saved['slots'] == {} and saved['profiles'] == {}
+    assert saved['preferences'] == {'visionEnabled': True}
+    assert not form_preferences(saved)['screenCaptureAllowed']
+    assert not form_preferences(saved)['cameraCaptureAllowed']
+    with pytest.raises(SettingsError):
+        service.save_form('vision', {'preferences': {'visionCommentaryEnabled': True}}, saved['version'])
+    assert service.read() == saved
+
+
+def test_local_vision_edits_preserve_unavailable_legacy_analysis(service):
+    def legacy(document):
+        document['profiles']['text'] = profile(flags={'supportsImages': False})
+        document['slots']['vision'] = slot('text')
+        document['preferences'] = {'visionEnabled': False, 'visionCommentaryEnabled': True}
+        return document
+
+    saved = service.store.update(0, legacy)
+    capture = service.save_form('vision', {'preferences': {'visionEnabled': True, 'visionCommentaryEnabled': True}},
+                                saved['version'])
+    options = {'screenRegion': [0, 0, 640, 480], 'cameraFingerprint': 'ac' * 32}
+    applied = service.save_form('vision', {'vision': options}, capture['version'])
+    assert applied['vision'] == options and applied['preferences']['visionEnabled']
+    assert applied['slots'] == saved['slots'] and applied['profiles'] == saved['profiles']
+    with pytest.raises(SettingsError):
+        service.save_form('vision', {'slots': {'vision': slot('text')}}, applied['version'])
+    assert service.read() == applied
+
+
 @pytest.mark.parametrize('options', [
     {'screenRegion': [False, 0, 64, 48]}, {'screenRegion': [0, 0, 4096, 4096]},
     {'screenRegion': [2**31 - 1, 0, 64, 48]}, {'minInferenceIntervalMs': 2000.5},
@@ -159,7 +189,7 @@ def test_revocation_forms_preserve_dependent_drafts_and_retire_inconsistent_rece
     assert saved['slots']['visionFilter'] is None and saved['slots']['tts'] == slot('voice')
     progress = {'schemaVersion': 1, 'language': 'en', 'avatarPath': 'C:/explicit/model.model3.json',
                 'completedSteps': list(STEP_NAMES)}
-    assert resume_steps(saved, progress) == ('voice', 'vision', 'start')
+    assert resume_steps(saved, progress) == ('voice', 'vision')
 
 
 def test_stale_form_cannot_overwrite_another_form_or_credentials(service):

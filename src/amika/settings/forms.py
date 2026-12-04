@@ -7,7 +7,7 @@ from .schema import (IMAGE_PATH_FIELDS, PREFERENCE_FIELDS, SLOT_NAMES, SettingsE
                      validate_images, validate_preferences, validate_profile, validate_slot,
                      validate_vision)
 from .secrets import validate_secret_values
-from amika.setup.progress import STEP_NAMES
+from amika.setup.progress import REQUIRED_SETUP_STEPS, STEP_NAMES
 
 
 DEFAULT_PREFERENCES = {name: False for name in PREFERENCE_FIELDS}
@@ -164,9 +164,8 @@ def _form_configured(step, document):
     if step == 'hearing':
         return not (prefs['pttEnabled'] or prefs['handsFreeEnabled']) or slot_available(document, 'stt')
     if step == 'vision':
-        return ((not prefs['visionEnabled'] or slot_available(document, 'vision'))
-                and (not prefs['visionCommentaryEnabled'] or
-                     slot_available(document, 'vision') and slot_available(document, 'visionFilter')))
+        return (not prefs['visionCommentaryEnabled']
+                or slot_available(document, 'vision') and slot_available(document, 'visionFilter'))
     if step == 'pap':
         return not prefs['papEnabled'] or _pap_configured(document)
     if step == 'memory':
@@ -190,6 +189,11 @@ def _step_configured(step, document):
 def apply_form(step, values, document, records):
     """Apply an admitted sparse form inside the settings writer transaction."""
     from .service import resolve_slot
+    # A local capture edit can preserve an older commentary preference with an unavailable provider.
+    check_commentary = step == 'vision' and (
+        not {'slots', 'profiles', 'secrets'}.isdisjoint(values)
+        or (values.get('preferences', {}).get('visionCommentaryEnabled', False)
+            and not document.get('preferences', {}).get('visionCommentaryEnabled', False)))
     for section in ('ui', 'preferences', 'images', 'memory', 'vision'):
         if section in values:
             current = deepcopy(document.get(section, {}))
@@ -244,13 +248,13 @@ def apply_form(step, values, document, records):
             raise SettingsError('NOT_FOUND' if slot.get('profile') not in checked['profiles'] and not slot.get('followLlm') else 'INVALID_SETTINGS')
     if step == 'chat' and not _form_configured('chat', checked):
         raise SettingsError()
-    if step in ('voice', 'hearing', 'vision', 'pap', 'memory') and not _form_configured(step, checked):
+    if (step in ('voice', 'hearing', 'pap', 'memory') or check_commentary) and not _form_configured(step, checked):
         raise SettingsError()
     return checked, records
 
 
 def resume_steps(document, progress):
-    """Revalidate persisted receipts without reading assets or opening providers."""
+    """Revalidate receipts without reopening the initial language choice after an edit."""
     checked = validate_document(document, persisted='version' in document)
     if (type(progress) is not dict or set(progress) != {'schemaVersion', 'language', 'avatarPath', 'completedSteps'}
             or type(progress.get('schemaVersion')) is not int or progress['schemaVersion'] != 1
@@ -261,13 +265,11 @@ def resume_steps(document, progress):
             or len(set(progress['completedSteps'])) != len(progress['completedSteps'])):
         raise SettingsError()
     completed = set(progress['completedSteps'])
-    if checked['ui']['language'] != progress['language']:
-        completed.discard('language')
     if not progress['avatarPath']:
         completed.discard('avatar')
     for step in ('chat', 'voice', 'hearing', 'vision', 'pap', 'memory'):
         if not _step_configured(step, checked):
             completed.discard(step)
-    if any(step not in completed for step in STEP_NAMES[:-1]):
+    if not REQUIRED_SETUP_STEPS.issubset(completed):
         completed.discard('start')
     return tuple(step for step in STEP_NAMES if step not in completed)
