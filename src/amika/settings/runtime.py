@@ -10,22 +10,26 @@ from threading import RLock
 import time
 
 from amika.conversation.automation import Cancellation
+from amika.core.files import StorageError
 from amika.core.paths import AppPaths
 from amika.core.worker import AsyncWorker
 from amika.pap.image_provider import CleanupOwners
 from amika.providers.errors import ProviderError
 from .schema import SettingsError, bounded
+from .transaction import SettingsWriteError
 
 
 class SettingsRuntimeError(RuntimeError):
-    def __init__(self, code='FAILED', *, owners=()):
+    def __init__(self, code='FAILED', *, owners=(), write_failure=None):
         messages = {'FAILED': 'Settings could not be completed. Retry.',
                     'TIMEOUT': 'Settings work is still stopping. Retry cleanup.',
                     'CLEANUP': 'Settings cleanup is incomplete. Wait and retry cleanup.',
                     'CLOSED': 'Settings are closed.', 'BUSY': 'Settings work is pending. Wait and retry.',
-                    'STORAGE': 'Settings could not be read. Existing files were preserved.'}
+                    'LOCK_BUSY': 'Another settings operation is using the files. Wait a moment, then save again.',
+                    'STORAGE': 'Settings storage is unavailable. Check access and retry.'}
         self.code = code if code in messages else 'FAILED'
         self.owners = tuple(owners)
+        self.write_failure = write_failure
         super().__init__(messages[self.code])
 
 
@@ -125,10 +129,21 @@ class SettingsRuntime:
         if (set(values) - {'step', 'values', 'expected_version', 'complete'}
                 or type(complete) is not bool or step == 'providers' and complete):
             raise SettingsError()
-        saved = self.service.save_form(step, values.get('values'), values.get('expected_version'))
-        if complete:
-            extras = {'language': saved['ui']['language']} if step == 'language' else {}
-            self.progress.complete(step, **extras)
+        deadline = time.monotonic() + min(.25, self.io_timeout / 2)
+        while True:
+            try:
+                saved = self.service.save_form(step, values.get('values'), values.get('expected_version'))
+                break
+            except StorageError as error:
+                # Lock contention is reported before the settings transaction starts.
+                remaining = deadline - time.monotonic()
+                if error.code != 'LOCK_BUSY' or remaining <= 0:
+                    raise
+                time.sleep(min(.02, remaining))
+        if not complete:
+            return {'document': saved}
+        extras = {'language': saved['ui']['language']} if step == 'language' else {}
+        self.progress.complete(step, **extras)
         return self._snapshot()
 
     def _preview(self, values):
@@ -138,6 +153,7 @@ class SettingsRuntime:
 
     def _start_inputs(self, expected_version, expected_avatar):
         from amika.avatar.selection_store import read_avatar_settings
+        from amika.setup.progress import REQUIRED_SETUP_STEPS
         from .forms import resume_steps
 
         self._storage()
@@ -145,7 +161,7 @@ class SettingsRuntime:
         avatar = read_avatar_settings(self.paths.root)
         if avatar['revision'] != expected_avatar:
             raise SettingsError('CONFLICT')
-        if set(resume_steps(document, avatar['progress'])) - {'start'}:
+        if not REQUIRED_SETUP_STEPS.isdisjoint(resume_steps(document, avatar['progress'])):
             raise SettingsError('START_PREREQUISITES')
         return document, resolver
 
@@ -380,7 +396,19 @@ class SettingsRuntime:
             raise
         except BaseException as error:
             self._adopt_error(error)
-            raise SettingsRuntimeError('CLEANUP' if self.halted else 'STORAGE') from None
+            if self.halted:
+                raise SettingsRuntimeError('CLEANUP') from None
+            if isinstance(error, StorageError) and error.code == 'LOCK_BUSY':
+                raise SettingsRuntimeError('LOCK_BUSY') from None
+            write_failure = None
+            if isinstance(error, SettingsWriteError):
+                write_failure = error.diagnostic
+            elif operation == 'save':
+                if isinstance(error, OSError):
+                    error = StorageError(os_error=error)
+                if isinstance(error, StorageError) and error.os_code is not None:
+                    write_failure = 'storage', error.operation, error.os_code
+            raise SettingsRuntimeError('STORAGE', write_failure=write_failure) from None
 
     def submit(self, operation, payload=None):
         if (operation not in ('load', 'save', 'test', 'retry_cleanup', 'prepare_start',

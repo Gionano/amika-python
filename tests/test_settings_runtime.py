@@ -9,10 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from amika.core import files
+from amika.core.files import StorageError, writer_lock
 from amika.core.paths import AppPaths
 from amika.providers.errors import ProviderCleanupError, ProviderError
 from amika.settings.runtime import SettingsRuntime, SettingsRuntimeError
 from amika.settings.schema import SettingsError, empty_settings
+from amika.settings.secrets import SecretStore
+from amika.settings.service import SettingsService
 from amika.vision.camera_inventory import camera_fingerprint
 
 
@@ -134,6 +138,121 @@ def test_constructor_is_inert_and_real_worker_storage_stays_off_caller(tmp_path)
     assert result['progress']['completedSteps'] == ['language']
     assert all(identity != caller for identity in service.threads + progress.threads)
     assert owner.ready and owner.shutdown(3) and not owner._worker._thread.is_alive()
+
+
+def test_editor_saves_fish_playback_once_while_setup_progress_is_locked(tmp_path):
+    paths = AppPaths(tmp_path).ensure()
+    service = SettingsService(paths)
+    slot = {'profile': 'fixture-fish', 'model': 's3-pro', 'params': {'voice': 'fixture-voice'}}
+    document = service.save_form('voice', {
+        'profiles': {'fixture-fish': {'adapter': 'fishAudio', 'baseUrl': 'wss://voice.fixture.test/v1/tts'}},
+        'slots': {'tts': slot},
+        'preferences': {'voiceEnabled': True},
+    }, 0)
+    owner = SettingsRuntime(paths)
+    try:
+        loaded = owner.submit('load').result(2)
+        updated_slot = {**slot, 'params': {**slot['params'], 'progressivePlayback': True}}
+        with writer_lock(paths.child('avatar-selection')):
+            result = owner.submit('save', {
+                'step': 'voice', 'values': {'slots': {'tts': updated_slot}},
+                'expected_version': document['version'], 'complete': False,
+            }).result(2)
+        stored = service.read()
+        assert result['document'] == stored
+        assert stored['version'] == document['version'] + 1 and stored['slots']['tts'] == updated_slot
+        assert owner.submit('load').result(2)['progress'] == loaded['progress']
+    finally:
+        assert owner.shutdown(3)
+
+
+def test_settings_lock_reports_busy_without_committing(tmp_path):
+    paths = AppPaths(tmp_path).ensure()
+    owner = SettingsRuntime(paths)
+    try:
+        owner.submit('load').result(2)
+        with writer_lock(paths.settings_file), pytest.raises(SettingsRuntimeError) as captured:
+            owner.submit('save', {**save(), 'complete': False}).result(2)
+        assert captured.value.code == 'LOCK_BUSY'
+        assert SettingsService(paths).read()['version'] == 0 and owner.ready
+    finally:
+        assert owner.shutdown(3)
+
+
+@pytest.mark.parametrize(('change_credentials', 'phase', 'label'), [
+    (False, 'settings', 'updating the settings file'),
+    (True, 'prepare_journal', 'preparing the save journal'),
+])
+def test_save_rename_failure_keeps_safe_diagnostic_and_original_files(
+        tmp_path, monkeypatch, change_credentials, phase, label):
+    from amika.ui.settings_window import safe_settings_error
+
+    paths = AppPaths(tmp_path).ensure()
+    secrets = SecretStore(paths, transform=lambda operation, data: bytes(byte ^ 0xAA for byte in data))
+    service = SettingsService(paths, secret_store=secrets)
+    origin = 'wss://voice.fixture.test'
+    slot = {'profile': 'fixture-fish', 'model': 's3-pro', 'params': {'voice': 'fixture-voice'}}
+    service.save_form('voice', {
+        'profiles': {'fixture-fish': {'adapter': 'fishAudio', 'baseUrl': origin + '/v1/tts'}},
+        'slots': {'tts': slot},
+        'secrets': {'fixture-fish': {'origin': origin, 'values': {'apiKey': 'old-private-fish-fixture'}}},
+        'preferences': {'voiceEnabled': True},
+    }, 0)
+    before = (paths.settings_file.read_bytes(), paths.secrets_file.read_bytes())
+    denied_target = service.transaction.journal if change_credentials else paths.settings_file
+    slot['params']['progressivePlayback'] = True
+    values = {'slots': {'tts': slot}}
+    if change_credentials:
+        values['secrets'] = {'fixture-fish': {'origin': origin, 'values': {'apiKey': 'new-private-fish-fixture'}}}
+    original_replace = files._replace
+
+    def deny_save(temporary, target, **options):
+        if target == denied_target:
+            error = PermissionError(13, 'private provider response', str(temporary))
+            error.winerror = 32
+            raise error
+        original_replace(temporary, target, **options)
+
+    owner = SettingsRuntime(paths, service_factory=lambda _: service)
+    try:
+        owner.submit('load').result(2)
+        monkeypatch.setattr(files, '_replace', deny_save)
+        with pytest.raises(SettingsRuntimeError) as captured:
+            owner.submit('save', {
+                'step': 'voice', 'values': values, 'expected_version': 1, 'complete': False,
+            }).result(2)
+        assert captured.value.code == 'STORAGE'
+        assert captured.value.write_failure == (phase, 'replace', ('Windows', 32))
+        assert safe_settings_error(captured.value) == (
+            f'Settings save failed while {label} (rename temporary file, Windows error 32).')
+        assert 'galat Windows 32' in safe_settings_error(captured.value, 'id')
+        assert (paths.settings_file.read_bytes(), paths.secrets_file.read_bytes()) == before
+        assert not list(tmp_path.glob('settings-transaction.json*'))
+        assert not list(tmp_path.glob('*.tmp-*'))
+        assert not list(tmp_path.glob('*.lock'))
+    finally:
+        assert owner.shutdown(3)
+
+
+def test_editor_retries_a_transient_settings_lock_before_commit(tmp_path, monkeypatch):
+    owner, service, _ = runtime(tmp_path)
+    original = service.save_form
+    attempts = []
+
+    def save_when_unlocked(step, values, version):
+        attempts.append(version)
+        if len(attempts) == 1:
+            raise StorageError('LOCK_BUSY')
+        return original(step, values, version)
+
+    monkeypatch.setattr(service, 'save_form', save_when_unlocked)
+    try:
+        owner.submit('load').result(2)
+        result = owner.submit('save', {**save(), 'complete': False}).result(2)
+        assert attempts == [0, 0] and result['document']['version'] == 1
+        assert service.saved == [('language', {'ui': {'language': 'en'}})]
+    finally:
+        assert owner.shutdown(3)
 
 
 def test_camera_discovery_is_explicit_and_returns_no_raw_device_id(tmp_path, monkeypatch):
