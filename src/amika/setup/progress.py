@@ -3,6 +3,7 @@
 import json
 
 STEP_NAMES = ('language', 'avatar', 'chat', 'voice', 'hearing', 'vision', 'pap', 'memory', 'privacy', 'start')
+REQUIRED_SETUP_STEPS = frozenset(('language', 'avatar', 'chat', 'privacy'))
 PROGRESS_LIMIT = 16 * 1024
 
 

@@ -65,6 +65,8 @@ def test_required_changes_retire_stale_completed_start():
     document, progress = configured(), receipt(*STEP_NAMES)
     assert resume_steps(document, progress) == ()
     document['ui']['language'] = 'en'
+    assert resume_steps(document, progress) == ()
+    progress['completedSteps'].remove('language')
     assert resume_steps(document, progress) == ('language', 'start')
     document['slots']['llm'] = None
     assert resume_steps(document, progress) == ('language', 'chat', 'start')
@@ -73,16 +75,22 @@ def test_required_changes_retire_stale_completed_start():
 
 
 @pytest.mark.parametrize('preference,step', [('voiceEnabled', 'voice'), ('pttEnabled', 'hearing'),
-    ('handsFreeEnabled', 'hearing'), ('visionEnabled', 'vision'), ('visionCommentaryEnabled', 'vision'), ('papEnabled', 'pap')])
+    ('handsFreeEnabled', 'hearing'), ('visionCommentaryEnabled', 'vision'), ('papEnabled', 'pap')])
 def test_unconfigured_enabled_optional_feature_retires_only_its_receipt(preference, step):
     document = configured()
     document['preferences'] = {preference: True}
-    assert resume_steps(document, receipt(*STEP_NAMES)) == (step, 'start')
+    assert resume_steps(document, receipt(*STEP_NAMES)) == (step,)
+
+
+def test_local_vision_receipt_is_valid_without_analysis_provider():
+    document = configured()
+    document['preferences'] = {'visionEnabled': True, 'screenCaptureAllowed': True}
+    assert resume_steps(document, receipt(*STEP_NAMES)) == ()
 
 
 @pytest.mark.parametrize('missing,expected', [
-    (None, ()), ('voiceEnabled', ('voice', 'start')), ('tts', ('voice', 'start')),
-    ('llm', ('chat', 'voice', 'start')), ('reflection', ('voice', 'start')),
+    (None, ()), ('voiceEnabled', ('voice',)), ('tts', ('voice',)),
+    ('llm', ('chat', 'voice', 'start')), ('reflection', ('voice',)),
 ])
 def test_automatic_conversation_receipt_requires_voice_tts_chat_and_reflection(missing, expected):
     document = configured_voice_vision()
@@ -97,9 +105,9 @@ def test_automatic_conversation_receipt_requires_voice_tts_chat_and_reflection(m
 
 
 @pytest.mark.parametrize('missing,expected', [
-    (None, ()), ('voiceEnabled', ('vision', 'start')), ('tts', ('voice', 'vision', 'start')),
-    ('visionEnabled', ('vision', 'start')), ('vision', ('vision', 'start')),
-    ('visionFilter', ('vision', 'start')),
+    (None, ()), ('voiceEnabled', ('vision',)), ('tts', ('voice', 'vision')),
+    ('visionEnabled', ('vision',)), ('vision', ('vision',)),
+    ('visionFilter', ('vision',)),
 ])
 def test_commentary_receipt_requires_voice_tts_enabled_vision_and_filter(missing, expected):
     document = configured_voice_vision()
@@ -118,7 +126,7 @@ def test_inherited_memory_writer_remains_ready_but_missing_writer_retires_receip
     document['preferences'] = {'memoryEnabled': True}
     assert resume_steps(document, receipt(*STEP_NAMES)) == ()
     document['slots']['memoryWriter'] = None
-    assert resume_steps(document, receipt(*STEP_NAMES)) == ('memory', 'start')
+    assert resume_steps(document, receipt(*STEP_NAMES)) == ('memory',)
 
 
 def test_disabled_optional_forms_do_not_need_providers_or_private_paths():
