@@ -13,6 +13,11 @@ from .speech_text import ELEVEN_MODELS, eleven_params, eleven_text, fish_params,
 from .transport import checked_headers, checked_url, response_bytes
 
 
+FISH_AUDIO_WS_URL = "wss://api.fish.audio/v1/tts/live"
+LEGACY_FISH_AUDIO_WS_URL = "wss://api.fish.audio/v1/tts"
+FISH_PCM_SAMPLE_RATE = 44100
+
+
 class NoRedirectConnect(connect):
     def process_redirect(self, exc):
         if isinstance(exc, InvalidStatus) and 300 <= exc.response.status_code < 400:
@@ -92,9 +97,12 @@ class FishAudio(Adapter):
     async def _stream(self, request):
         self.require("tts")
         request = request_snapshot(request)
-        if not isinstance(request.get("text"), str) or type(request.get("sentenceIndex", 0)) is not int or request.get("sentenceIndex", 0) < 0:
+        progressive = request.get("progressivePlayback", False)
+        if (not isinstance(request.get("text"), str) or type(request.get("sentenceIndex", 0)) is not int
+                or request.get("sentenceIndex", 0) < 0 or type(progressive) is not bool):
             raise ProviderError("BAD_REQUEST")
         params = fish_params(self._params, request)
+        audio_format = "pcm" if progressive else params.get("format", "mp3")
         voice = params.get("voice", "")  # absent voice intentionally uses provider default
         if not isinstance(voice, str):
             raise ProviderError("BAD_REQUEST")
@@ -103,7 +111,10 @@ class FishAudio(Adapter):
             return
 
         async def operation(clock):
-            endpoint = checked_url(self._profile["baseUrl"], websocket=True)
+            base = self._profile["baseUrl"]
+            # Earlier settings used the REST path on the Fish Audio WebSocket origin.
+            live_url = FISH_AUDIO_WS_URL if base == LEGACY_FISH_AUDIO_WS_URL else base
+            endpoint = checked_url(base, live_url, websocket=True)
             headers = self.headers()
             if self._credentials.get("apiKey"):
                 headers["Authorization"] = "Bearer " + self._credentials["apiKey"]
@@ -114,8 +125,10 @@ class FishAudio(Adapter):
                     open_timeout=None, close_timeout=1, max_size=2 * 1024 * 1024, max_queue=16)
                 websocket = await session.__aenter__()
                 try:
-                    start = {"text": "", "reference_id": voice, "format": params.get("format", "mp3"), "latency": params["latency"],
+                    start = {"text": "", "reference_id": voice, "format": audio_format, "latency": params["latency"],
                              "temperature": params["temperature"], "top_p": params["topP"], "prosody": params["prosody"]}
+                    if progressive:
+                        start["sample_rate"] = FISH_PCM_SAMPLE_RATE
                     for value in ({"event": "start", "request": start}, {"event": "text", "text": text}, {"event": "flush"}, {"event": "stop"}):
                         await websocket.send(msgpack.packb(value, use_bin_type=True))
                     has_audio = False
@@ -134,7 +147,10 @@ class FishAudio(Adapter):
                                 raise ProviderError("BAD_RESPONSE")
                             if message["audio"]:
                                 has_audio = True
-                                yield {"type": "audio", "data": message["audio"], "format": params.get("format", "mp3")}
+                                event = {"type": "audio", "data": message["audio"], "format": audio_format}
+                                if progressive:
+                                    event["sampleRate"] = FISH_PCM_SAMPLE_RATE
+                                yield event
                         elif message.get("event") == "finish":
                             if message.get("reason") == "error":
                                 raise ProviderError("SERVER")

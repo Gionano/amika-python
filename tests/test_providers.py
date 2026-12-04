@@ -1,6 +1,7 @@
 """Deterministic HTTP/WS fixtures; no live providers or credentials are contacted."""
 
 import asyncio
+from contextlib import aclosing
 from copy import deepcopy
 import json
 import math
@@ -356,7 +357,12 @@ class FakeWs:
         return msgpack.packb(self.messages.pop(0), use_bin_type=True)
 
 
-def test_fish_messagepack_protocol_native_emotion_and_cleanup():
+@pytest.mark.parametrize(("base_url", "websocket_url"), (
+    ("wss://api.fish.audio/v1/tts", "wss://api.fish.audio/v1/tts/live"),
+    ("wss://api.fish.audio/v1/tts/live", "wss://api.fish.audio/v1/tts/live"),
+    ("wss://provider.test/v1/tts", "wss://provider.test/v1/tts"),
+))
+def test_fish_messagepack_protocol_native_emotion_and_cleanup(base_url, websocket_url):
     async def check():
         socket = FakeWs([{"event": "audio", "audio": b"audio"}, {"event": "finish", "reason": "stop"}])
         options = []
@@ -366,12 +372,42 @@ def test_fish_messagepack_protocol_native_emotion_and_cleanup():
             return socket
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(500))) as client:
-            provider = ProviderRegistry(config("fishAudio", slot="tts"), None, client=client, ws_connect=connect).get("tts")
+            settings = config("fishAudio", profile={"baseUrl": base_url}, slot="tts", model="s3-pro",
+                              params={"voice": "fixture-voice"})
+            credentials = Secrets({"apiKey": "fixture-key"})
+            provider = ProviderRegistry(settings, credentials, client=client, ws_connect=connect).get("tts")
             events = [event async for event in provider.stream({"text": "Hello.", "speechEmotion": "happy"})]
             assert events == [{"type": "audio", "data": b"audio", "format": "mp3"}]
             assert [item["event"] for item in socket.sent] == ["start", "text", "flush", "stop"]
+            assert socket.sent[0]["request"]["reference_id"] == "fixture-voice"
+            assert socket.sent[0]["request"]["format"] == "mp3"
+            assert "sample_rate" not in socket.sent[0]["request"]
             assert socket.sent[1]["text"] == "[happy] Hello."
-            assert options[0][1]["proxy"] is None and socket.closed
+            assert len(options) == 1
+            uri, kwargs = options[0]
+            assert uri == websocket_url
+            assert kwargs["additional_headers"]["Authorization"] == "Bearer fixture-key"
+            assert kwargs["additional_headers"]["model"] == "s3-pro"
+            assert kwargs["proxy"] is None and socket.closed
+            assert credentials.requests == [("provider", base_url, "tts")]
+    asyncio.run(check())
+
+
+def test_fish_progressive_pcm_is_emitted_before_provider_finish():
+    async def check():
+        socket = FakeWs([{"event": "audio", "audio": b"\x01\x00"}, {"event": "finish", "reason": "stop"}])
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(500))) as client:
+            settings = config("fishAudio", slot="tts", params={"format": "mp3"})
+            provider = ProviderRegistry(settings, Secrets(), client=client,
+                                        ws_connect=lambda *_args, **_kwargs: socket).get("tts")
+            stream = provider.stream({"text": "Hello.", "progressivePlayback": True})
+            async with aclosing(stream):
+                assert await anext(stream) == {"type": "audio", "data": b"\x01\x00", "format": "pcm", "sampleRate": 44100}
+                assert socket.messages == [{"event": "finish", "reason": "stop"}]
+                assert not socket.closed
+            assert socket.sent[0]["request"]["format"] == "pcm"
+            assert socket.sent[0]["request"]["sample_rate"] == 44100
+            assert socket.closed
     asyncio.run(check())
 
 
