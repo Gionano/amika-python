@@ -112,9 +112,10 @@ class SettingsService:
             document["version"] = current["version"] + 1
             self._public(document, {key: item["values"] for key, item in records.items()}, known_records=before_records)
             settings_contents = self.store.serialize(document)
-            secret_contents = (self.secrets.encode(records) if records != before_records
-                               else read_bounded(self.paths.secrets_file, 512 * 1024))
-            self.transaction.commit_locked(settings_contents, secret_contents)
+            if records == before_records:
+                self.transaction.commit_settings_locked(settings_contents)
+            else:
+                self.transaction.commit_locked(settings_contents, self.secrets.encode(records))
             return deepcopy(document)
 
     def set_language(self, language, expected_version):
