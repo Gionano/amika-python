@@ -10,6 +10,7 @@ from threading import current_thread
 from PySide6.QtCore import QObject, Signal
 
 from amika.audio.clock import PlaybackClock, PlaybackIdentity, PlaybackResult
+from amika.audio.progressive_pcm import ProgressivePcmFeed
 from amika.avatar.playback_events import (
     MAX_COUNTER, PlaybackEventError, clock_snapshot, event_to_wire, playback_event,
 )
@@ -35,6 +36,7 @@ class AvatarPlaybackRelay(QObject):
         self._model_session = model_session
         self._thread = current_thread()
         self._identity = None
+        self._feed = None
         self._last_snapshot = None
         self._sequence = self._highest_generation = 0
         self._avatar_connections = []
@@ -69,17 +71,24 @@ class AvatarPlaybackRelay(QObject):
 
     def _avatar_lost(self, proxy):
         if proxy is self._proxy:
-            self._identity = None
-            self._last_snapshot = None
+            self._clear_segment()
             self._disconnect_avatar()
             self._proxy = None
 
-    def _send(self, operation, identity, *, cue=None, result=None, reason="avatar_detached"):
+    def _clear_segment(self):
+        self._identity = None
+        self._feed = None
+        self._last_snapshot = None
+
+    def _send(self, operation, identity, *, cue=None, result=None, reason="avatar_detached",
+              begin_feed=None, mouth_level=None):
         if self._proxy is None or self._sequence >= MAX_COUNTER:
             return False
+        feed = begin_feed if operation == "begin" else self._feed
         event = playback_event(operation, self._clock, identity,
             model_session=self._model_session, sequence=self._sequence + 1,
-            cue=cue, result=result, reason=reason)
+            cue=cue, result=result, reason=reason, progressive=feed is not None,
+            mouth_level=mouth_level)
         wire = event_to_wire(event)
         if self._proxy.send_playback_event(wire) is not True:
             return False
@@ -105,8 +114,7 @@ class AvatarPlaybackRelay(QObject):
                 self._send("cancel", self._identity)
             except (PlaybackEventError, RuntimeError):
                 pass
-        self._identity = None
-        self._last_snapshot = None
+        self._clear_segment()
         self._disconnect_avatar()
         if model_session != self._model_session:
             self._sequence = 0
@@ -123,32 +131,33 @@ class AvatarPlaybackRelay(QObject):
                     self._avatar_connections.append((signal, callback))
         return True
 
-    def begin(self, identity, cue_metadata):
+    def begin(self, identity, cue_metadata, *, feed=None):
         """Relay a returned play token; the renderer still waits for consumed PCM."""
         self._check()
         if (type(identity) is not PlaybackIdentity or self._proxy is None
                 or not self._clock.current(identity)
                 or identity.generation <= self._highest_generation):
             return False
+        if feed is not None and (not isinstance(feed, ProgressivePcmFeed)
+                or feed.sample_rate != self._clock.sample_rate):
+            raise PlaybackEventError("A matching progressive PCM feed is required.")
         # Packet admission precedes queueing or changing the bound owner.
         try:
-            accepted = self._send("begin", identity, cue=cue_metadata)
+            accepted = self._send("begin", identity, cue=cue_metadata, begin_feed=feed)
         except PlaybackEventError:
             raise
         except RuntimeError:
             accepted = False
         if not accepted:
-            self._identity = None
-            self._last_snapshot = None
-            self.failed.emit("playback_event_rejected")
+            self._fail("playback_event_rejected")
             return False
         self._identity = identity
+        self._feed = feed
         self._highest_generation = identity.generation
         return True
 
     def _fail(self, code):
-        self._identity = None
-        self._last_snapshot = None
+        self._clear_segment()
         self.failed.emit(code)
 
     def _position(self, identity, voice_position):
@@ -162,11 +171,18 @@ class AvatarPlaybackRelay(QObject):
                     or not math.isclose(voice_position, self._clock.voice_position_seconds,
                         rel_tol=1e-7, abs_tol=1e-7)):
                 raise PlaybackEventError("The position signal differs from consumed PCM.")
-            if clock_snapshot(self._clock, identity) == self._last_snapshot:
+            snapshot = clock_snapshot(self._clock, identity)
+            if snapshot == self._last_snapshot:
                 return
-            if not self._send("position", identity):
+            level = None
+            if self._feed is not None:
+                voice_frame = snapshot.processed_frames - snapshot.before_frames
+                speaking = 0 < voice_frame <= snapshot.voice_frames and not (
+                    snapshot.generation_ended and voice_frame == snapshot.voice_frames)
+                level = self._feed.playback_level(voice_frame) if speaking else 0.
+            if not self._send("position", identity, mouth_level=level):
                 self._fail("playback_event_rejected")
-        except (PlaybackEventError, RuntimeError):
+        except (ValueError, RuntimeError):
             self._fail("playback_clock_changed")
 
     def _finished(self, result):
@@ -182,8 +198,7 @@ class AvatarPlaybackRelay(QObject):
             self._fail("playback_clock_changed")
             return
         self._highest_generation = max(self._highest_generation, self._clock.generation)
-        self._identity = None
-        self._last_snapshot = None
+        self._clear_segment()
 
     def close(self):
         """Disconnect animation ownership without cancelling the audio device."""
@@ -196,8 +211,7 @@ class AvatarPlaybackRelay(QObject):
                 self._send("cancel", self._identity, reason="relay_closed")
             except (PlaybackEventError, RuntimeError):
                 pass
-        self._identity = None
-        self._last_snapshot = None
+        self._clear_segment()
         self._disconnect_avatar()
         self._proxy = None
         self._session_proxy = None
