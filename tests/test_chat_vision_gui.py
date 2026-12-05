@@ -147,7 +147,7 @@ class Rig:
         self.windows.append(window)
         return window
 
-    def prepare(self, window, sources=('screen',), *, monitor=False):
+    def prepare(self, window, sources=('screen',), *, monitor=False, analyze=False):
         if monitor:
             result = window.vision.open()
             assert result is not None
@@ -158,6 +158,8 @@ class Rig:
         for source in sources:
             assert self.session.set_source(source, True,
                 (0, 0, 64, 48) if source == 'screen' else b'fixture-camera')
+        if analyze:
+            self.session.set_continuous_vision(True)
         self.pump()
         return result
 
@@ -188,9 +190,13 @@ class Rig:
             nonlocal selected
             slot = self.session.slots[source]
             inspection = slot['inspection']
-            if (inspection is not None and slot['capture'] is not None
-                    and slot['capture_request_id'] == inspection['id']):
-                selected = slot['capture'], inspection['id']
+            capture = slot['capture']
+            if inspection is not None and capture is not None:
+                if slot['capture_request_id'] == inspection['id']:
+                    selected = capture, inspection['id']
+                elif slot['capture_request_id'] is None and capture.cancelled:
+                    # The fake native device releases the prior live capture before the fresh inspection.
+                    capture.stop()
             return selected is not None
 
         self.until(ready)
@@ -254,8 +260,28 @@ def test_opening_and_ordinary_chat_leave_vision_lazy(rig):
     rig.send(window, 'Tapi ini kan genre love polygon')
     rig.until(lambda: window.active_turn is None)
     assert not rig.script.calls('router') and not rig.script.calls('vision')
-    assert 'vision' not in rig.script.calls('llm')[0]['messages'][0]
+    assert 'Native visual observations' not in rig.script.calls('llm')[0]['messages'][0]['content']
     assert rig.session is None and not rig.captures
+
+
+def test_ordinary_chat_keeps_live_camera_and_screen_local_with_analysis_off(rig):
+    window = rig.window()
+    sources = ('screen', 'webcam')
+    monitor = rig.prepare(window, sources, monitor=True)
+    captures = {source: rig.session.slots[source]['capture'] for source in sources}
+    for capture in captures.values():
+        capture.emit()
+    rig.until(lambda: all(rig.session.source_is_live(source) for source in sources))
+    monitor.close()
+
+    rig.send(window, 'Tapi ini kan genre love polygon')
+    rig.until(lambda: window.active_turn is None)
+
+    assert not rig.script.calls('vision') and not rig.script.calls('router')
+    prompt = rig.script.calls('llm')[0]['messages'][0]['content']
+    assert 'Native visual observations' not in prompt
+    for source, capture in captures.items():
+        assert rig.session.slots[source]['capture'] is capture and not capture.cancelled
 
 
 @pytest.mark.parametrize(('text', 'sources'), [
@@ -308,7 +334,7 @@ def test_private_router_question_only_reaches_selected_fresh_inspection(rig):
 def test_named_unavailable_screen_never_uses_available_cached_camera(rig):
     window = rig.window()
     rig.script.descriptions['webcam'] = 'PRIVATE_OLD_CAMERA_DESCRIPTION'
-    rig.prepare(window, ('webcam',), monitor=True)
+    rig.prepare(window, ('webcam',), monitor=True, analyze=True)
     rig.session.slots['webcam']['capture'].emit()
     rig.until(lambda: rig.session.sources['webcam'].accepted is not None)
     before = len(rig.script.calls('vision'))
@@ -324,7 +350,7 @@ def test_named_unavailable_screen_never_uses_available_cached_camera(rig):
 def test_cached_screen_is_not_a_substitute_while_fresh_capture_waits(rig):
     window = rig.window()
     rig.script.descriptions['screen'] = 'PRIVATE_CACHED_SCREEN'
-    rig.prepare(window, monitor=True)
+    rig.prepare(window, monitor=True, analyze=True)
     old = rig.session.slots['screen']['capture']
     old.emit()
     rig.until(lambda: rig.session.sources['screen'].accepted is not None)
@@ -422,9 +448,10 @@ def test_source_edit_after_generation_completion_prevents_history_during_playbac
     assert window._history == [] and window.chat_vision.settled
 
 
-def test_last_monitor_closure_cancels_passive_visual_reply(rig):
+@pytest.mark.parametrize('switch_analysis_off', [False, True])
+def test_passive_visual_reply_survives_monitor_close_and_obeys_analysis_switch(rig, switch_analysis_off):
     window = rig.window()
-    monitor = rig.prepare(window, monitor=True)
+    monitor = rig.prepare(window, monitor=True, analyze=True)
     capture = rig.session.slots['screen']['capture']
     capture.emit()
     rig.until(lambda: rig.session.sources['screen'].accepted is not None)
@@ -433,14 +460,25 @@ def test_last_monitor_closure_cancels_passive_visual_reply(rig):
     rig.until(rig.script.reply_entered.is_set)
     assert visual_context(rig.script.calls('llm')[0])['requested'] is False
     monitor.close()
-    assert not rig.session.presence.active and capture.cancelled
-    capture.stop()
+    rig.pump()
+    assert not rig.session.presence.active and not capture.cancelled
+    assert rig.session.slots['screen']['capture'] is capture
+    assert rig.session.visual_snapshot() is not None and not mailbox.is_set()
+    if switch_analysis_off:
+        rig.session.set_continuous_vision(False)
+    else:
+        rig.script.reply_gate.set()
     rig.until(lambda: window.active_turn is None)
-    assert mailbox.is_set() and window._history == []
-    assert rig.session.visual_snapshot() is None
+    if switch_analysis_off:
+        assert mailbox.is_set() and window._history == []
+        assert rig.session.visual_snapshot() is None
+    else:
+        assert not mailbox.is_set()
+        assert window._history[-1]['content'] == 'Partial visual answer.'
+    assert not capture.cancelled
 
 
-def test_last_monitor_closure_before_publication_discards_passive_context(rig, monkeypatch):
+def test_switching_analysis_off_before_publication_discards_passive_context(rig, monkeypatch):
     entered, release = Event(), Event()
     original = ConversationVisionRouter.route
 
@@ -452,7 +490,7 @@ def test_last_monitor_closure_before_publication_discards_passive_context(rig, m
 
     monkeypatch.setattr(ConversationVisionRouter, 'route', delayed)
     window = rig.window()
-    monitor = rig.prepare(window, monitor=True)
+    monitor = rig.prepare(window, monitor=True, analyze=True)
     capture = rig.session.slots['screen']['capture']
     capture.emit()
     rig.until(lambda: rig.session.sources['screen'].accepted is not None)
@@ -461,8 +499,9 @@ def test_last_monitor_closure_before_publication_discards_passive_context(rig, m
         rig.until(entered.is_set)
         assert not mailbox.vision_context_published
         monitor.close()
-        assert not rig.session.presence.active and capture.cancelled
-        capture.stop()
+        assert not rig.session.presence.active and rig.session.visual_snapshot() is not None
+        rig.session.set_continuous_vision(False)
+        assert not capture.cancelled
     finally:
         release.set()
     rig.until(lambda: window.active_turn is None)
@@ -472,9 +511,9 @@ def test_last_monitor_closure_before_publication_discards_passive_context(rig, m
     assert rig.session.visual_snapshot() is None
 
 
-def test_last_monitor_closure_preserves_separately_owned_chat_inspection(rig):
+def test_monitor_close_and_switching_analysis_off_preserve_explicit_chat_inspection(rig):
     window = rig.window()
-    monitor = rig.prepare(window, monitor=True)
+    monitor = rig.prepare(window, monitor=True, analyze=True)
     continuous = rig.session.slots['screen']['capture']
     mailbox = rig.send(window, 'Lihat layar ini.')
     rig.until(lambda: continuous.cancelled)
@@ -482,12 +521,14 @@ def test_last_monitor_closure_preserves_separately_owned_chat_inspection(rig):
     temporary, _ = rig.pending_capture('screen')
     monitor.close()
     assert not rig.session.presence.active
+    rig.session.set_continuous_vision(False)
     assert not temporary.cancelled and not mailbox.is_set()
     temporary.emit()
     rig.until(lambda: temporary.cancelled)
     temporary.stop()
     rig.until(lambda: window.active_turn is None)
     assert visual_context(rig.script.calls('llm')[0])['sources'][0]['status'] == 'fresh'
+    assert len(rig.script.calls('vision')) == 1
     assert window._history[-1]['content'] == 'Visual answer.'
     assert rig.session.visual_snapshot() is None
 

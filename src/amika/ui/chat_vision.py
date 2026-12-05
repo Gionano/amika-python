@@ -59,12 +59,13 @@ class ChatVision:
         if turn is None or turn['session'] is not self._session:
             return
         mailbox = turn['mailbox']
-        if reason == 'presence':
-            if turn['session'].presence.active:
-                return
-            if mailbox.invalidate_background_context():
+        if reason == 'analysis':
+            if not turn['session'].continuous_vision and mailbox.invalidate_background_context():
                 self._cancel_reply(turn)
-            # Temporary requested inspections have independent monitor ownership.
+            return
+        if reason == 'analysis_error':
+            if mailbox.invalidate_background_context(source):
+                self._cancel_reply(turn)
             return
         if mailbox.invalidate_vision_source(source):
             self._cancel_reply(turn)
