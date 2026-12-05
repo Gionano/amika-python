@@ -6,6 +6,7 @@ import math
 import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtGui import QImage
 
 from amika.avatar.loading import AvatarLoadJob, DeferredCleanup
 
@@ -22,6 +23,7 @@ class _Restart:
     owners: tuple
     deadline: float
     renderer_selection: object = None
+    presentation_target: str = "desktop"
 
 
 class AvatarLoader(QObject):
@@ -147,6 +149,8 @@ class AvatarSession(QObject):
     active_closed = Signal()
     recovering = Signal(int, str)
     recovered = Signal(int, str)
+    scene_frame_changed = Signal()
+    presentation_target_changed = Signal(str)
 
     def __init__(self, cache_root, parent=None, *, prototype_motion=False,
                  loader_factory=AvatarLoader, overlay_factory=None, recovery_timeout=8.0,
@@ -178,6 +182,8 @@ class AvatarSession(QObject):
         self._held_leases = []
         self._selected_path = None
         self._selected_renderer_choice = None
+        self._selected_target = self._loading_target = self._active_target = "desktop"
+        self._scene_streaming = True
         self._loading_path = None
         self._active_path = None
         self._active_renderer_selection = None
@@ -208,10 +214,14 @@ class AvatarSession(QObject):
     def generation(self):
         return self.loader.generation
 
-    def load(self, path):
+    def load(self, path, *, presentation_target=None):
         if self.closed:
             raise RuntimeError("The avatar session is closed")
+        target = self._selected_target if presentation_target is None else presentation_target
+        if target not in ("desktop", "scene") or target == "scene" and not self._isolated_mode:
+            raise ValueError("Unknown or unavailable avatar presentation target.")
         self._cancel_restart()
+        self._selected_target = self._loading_target = target
         self._selected_path = path
         self._loading_path = path
         self._selected_renderer_choice = deepcopy(getattr(self.loader, "_renderer_choice", None))
@@ -238,6 +248,60 @@ class AvatarSession(QObject):
         return deepcopy(self._active_renderer_selection)
 
     @property
+    def presentation_target(self):
+        """Surface of the last activated model, including across renderer recovery."""
+        return self._active_target
+
+    @property
+    def target_pending(self):
+        return (self._pending_generation is not None or self._candidate is not None
+                or self._restart is not None or self._restart_generation is not None
+                or self.window is not None and self._isolated_mode and self.window.presentation_pending)
+
+    def set_presentation_target(self, target):
+        if target not in ("desktop", "scene"):
+            raise ValueError("Unknown avatar presentation target.")
+        if (self.closed or self._suspended or not self._isolated_mode or self.window is None
+                or self.target_pending):
+            return False
+        if target == self._active_target:
+            return True
+        if self._active_target == "desktop":
+            self._saved_geometry = self._geometry(self.window) or self._saved_geometry
+        geometry = self._saved_geometry if target == "desktop" else None
+        if not self.window.set_presentation_target(target, geometry):
+            return False
+        self._selected_target = target
+        return True
+
+    def set_scene_streaming(self, enabled):
+        """Pause optional frame transfers while the scene widget is hidden."""
+        if type(enabled) is not bool:
+            raise ValueError("Scene streaming requires a Boolean.")
+        if self.closed or not self._isolated_mode or self._scene_streaming == enabled:
+            return
+        self._scene_streaming = enabled
+        for owner in (self.window, self._candidate):
+            if owner is not None:
+                owner.set_scene_streaming(enabled)
+
+    def scene_image(self):
+        if self.closed or self._suspended or self.window is None or self._active_target != "scene":
+            return QImage()
+        return self.window.scene_image()
+
+    def _surface_changed(self, candidate, target):
+        if self.closed or self._suspended or self.window is not candidate:
+            return
+        self._active_target = target
+        self.presentation_target_changed.emit(target)
+        self.scene_frame_changed.emit()
+
+    def _frame_changed(self, candidate):
+        if not self.closed and not self._suspended and self.window is candidate and self._active_target == "scene":
+            self.scene_frame_changed.emit()
+
+    @property
     def is_suspended(self):
         return self._suspended
 
@@ -253,7 +317,7 @@ class AvatarSession(QObject):
 
     @staticmethod
     def _geometry(window):
-        if window is None:
+        if window is None or getattr(window, "presentation_target", "desktop") != "desktop":
             return None
         try:
             value = window.report().get("geometry")
@@ -280,6 +344,8 @@ class AvatarSession(QObject):
             self._recovery_error = code
         if generation == self._pending_generation:
             self._pending_generation = None
+        if self.window is not None:
+            self._selected_target = self._active_target
         self.failed.emit(generation, code)
 
     def _queue_restart(self, reason, owners):
@@ -289,7 +355,8 @@ class AvatarSession(QObject):
         choice = (self._active_renderer_selection if active else
                   self._selected_renderer_choice)
         self._restart = _Restart(self.generation, path, self._saved_geometry, reason,
-            tuple(owners), time.monotonic() + self._recovery_timeout, deepcopy(choice))
+            tuple(owners), time.monotonic() + self._recovery_timeout, deepcopy(choice),
+            self._active_target if active else self._selected_target)
         self._recovery_reason = reason
         self._recovery_error = None
         self._restart_timer.start()
@@ -330,6 +397,7 @@ class AvatarSession(QObject):
         self._restart_generation = self.generation + 1
         self._pending_generation = self._restart_generation
         self._loading_path = request.path
+        self._loading_target = request.presentation_target
         try:
             options = ({} if request.renderer_selection is None
                        and getattr(self.loader, "_renderer_choice", None) is None else
@@ -362,6 +430,7 @@ class AvatarSession(QObject):
             (*self._retired, *(value for value in (active, candidate) if value is not None))))
         self.window = self._candidate = None
         self._active_generation = None
+        self.scene_frame_changed.emit()
         for owner in (active, candidate):
             if owner is not None:
                 self._retire(owner)
@@ -466,6 +535,8 @@ class AvatarSession(QObject):
             choice = getattr(self.loader, "renderer_selection", None)
             if choice is not None:
                 options = {"renderer_selection": deepcopy(choice), "model_session": generation}
+            elif generation != 1:
+                options["model_session"] = generation
             candidate = NativeAvatarProxy(lease, prototype_motion=self.prototype_motion, **options)
         except Exception:
             self.loader.release(lease)
@@ -477,23 +548,29 @@ class AvatarSession(QObject):
         candidate.lease_released.connect(self.loader.release)
         candidate.ready.connect(lambda: self._candidate_ready(generation, candidate))
         candidate.activated.connect(lambda: self._candidate_activated(generation, candidate))
+        candidate.presentation_target_changed.connect(lambda target: self._surface_changed(candidate, target))
+        candidate.scene_frame_changed.connect(lambda: self._frame_changed(candidate))
         candidate.failed.connect(lambda code: self._isolated_failed(generation, candidate, code))
         candidate.closed.connect(lambda: self._isolated_closed(candidate))
         if self._placement is not None:
             candidate.placement_changed.connect(lambda bounds: self._remember_placement(candidate, bounds))
+        if not self._scene_streaming:
+            candidate.set_scene_streaming(False)
         candidate.show()
 
     def _candidate_ready(self, generation, candidate):
         if self.closed or self._suspended or generation != self.generation or candidate is not self._candidate:
             self._retire(candidate)
             return
-        geometry = self._geometry(self.window) if self.window is not None else self._saved_geometry
+        geometry = self._geometry(self.window) or self._saved_geometry
         if geometry is None and self._placement is not None:
             if not self._placement.is_loaded:
                 self._waiting_placement = generation, candidate
                 return
             geometry = self._placement.restore()
-        if not candidate.activate(geometry):
+        if self._loading_target == "scene":
+            self._saved_geometry = geometry
+        if not candidate.activate(geometry, target=self._loading_target):
             self._isolated_failed(generation, candidate, "renderer_activate_failed")
 
     def _placement_loaded(self):
@@ -502,7 +579,8 @@ class AvatarSession(QObject):
             self._candidate_ready(*pending)
 
     def _remember_placement(self, candidate, bounds):
-        if not self.closed and not self._suspended and candidate is self.window:
+        if (not self.closed and not self._suspended and candidate is self.window
+                and self._active_target == "desktop" and not candidate.presentation_pending):
             self._saved_geometry = bounds
             self._placement.save(bounds)
 
@@ -513,6 +591,8 @@ class AvatarSession(QObject):
         previous, self.window = self.window, candidate
         self._active_renderer_selection = deepcopy(self._candidate_selection)
         self._active_path = self._candidate_path
+        previous_target = self._active_target
+        self._active_target = candidate.presentation_target
         self._candidate = None
         self._candidate_selection = self._candidate_path = None
         self._active_generation = generation
@@ -522,6 +602,9 @@ class AvatarSession(QObject):
         if previous is not None:
             self._retire(previous)
         if not self.closed and generation == self.generation and self.window is candidate:
+            if previous_target != self._active_target:
+                self.presentation_target_changed.emit(self._active_target)
+            self.scene_frame_changed.emit()
             if generation == self._restart_generation:
                 reason = self._restart_reason
                 self._restart_reason = self._restart_generation = None
@@ -548,6 +631,7 @@ class AvatarSession(QObject):
             self._active_generation = None
             self._queue_restart("context_lost", (candidate,))
             self._retire(candidate)
+            self.scene_frame_changed.emit()
             return
         if self._candidate is candidate:
             self._candidate = None
@@ -556,6 +640,7 @@ class AvatarSession(QObject):
             self.window = None
             self._active_generation = None
             self._retire(candidate)
+            self.scene_frame_changed.emit()
         else:
             return
         report_generation = (self.generation if active and self._candidate is None
@@ -573,6 +658,7 @@ class AvatarSession(QObject):
         if self.window is candidate:
             self.window = None
             self._active_generation = None
+            self.scene_frame_changed.emit()
             if not self.closed:
                 self.loader.cancel()
                 if self._candidate is not None:
@@ -626,6 +712,8 @@ class AvatarSession(QObject):
         if self._isolated_mode:
             active, candidate = self.window, self._candidate
             self.window = self._candidate = None
+            if active is not None:
+                self.scene_frame_changed.emit()
             for value in (active, candidate):
                 if value is not None:
                     self._retire(value)
