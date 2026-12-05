@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
                               QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget)
 
-from amika.avatar.renderer_selection import renderer_selection
+from amika.avatar.renderer_selection import compatibility_selection, renderer_selection
 
 
 _HASH = re.compile(r'[a-f0-9]{64}\Z')
@@ -126,8 +126,9 @@ class AvatarSettingsForm(QWidget):
         renderer_fields = QFormLayout(renderer_group)
         self.backend = QComboBox()
         self.renderer_choice = self.backend
-        self.backend.addItem('Compatibility renderer', 'legacy')
+        self.backend.addItem('Automatic (GPU or CPU)', 'legacy')
         self.backend.addItem('Native Core', 'native-core')
+        self.backend.addItem('CPU (software)', 'software')
         self.core_dll, self.core_sha256 = QLineEdit(), QLineEdit()
         self.shader_directory, self.bank_directory = QLineEdit(), QLineEdit()
         self.shader_dir = self.shader_directory
@@ -252,16 +253,18 @@ class AvatarSettingsForm(QWidget):
             field.setEnabled(native)
 
     def _canonical_values(self):
-        renderer = {'backend': self.backend.currentData()}
-        if renderer['backend'] == 'native-core':
-            renderer.update({'core_dll': _canonical_path(self.core_dll.text()),
-                             'core_sha256': self.core_sha256.text().strip().lower(),
-                             'shader_dir': _canonical_path(self.shader_directory.text()),
-                             'bank_directory': _canonical_path(self.bank_directory.text()) or None,
-                             'bank': deepcopy(self._admitted_bank),
-                             'framing': {'profile': self.avatar_profile.currentData(),
-                                         'body_mode': self.body_mode.currentData(),
-                                         'show_wings': self.show_wings.isChecked()}})
+        mode = self.backend.currentData()
+        if mode == 'native-core':
+            renderer = {'backend': mode, 'core_dll': _canonical_path(self.core_dll.text()),
+                        'core_sha256': self.core_sha256.text().strip().lower(),
+                        'shader_dir': _canonical_path(self.shader_directory.text()),
+                        'bank_directory': _canonical_path(self.bank_directory.text()) or None,
+                        'bank': deepcopy(self._admitted_bank),
+                        'framing': {'profile': self.avatar_profile.currentData(),
+                                    'body_mode': self.body_mode.currentData(),
+                                    'show_wings': self.show_wings.isChecked()}}
+        else:
+            renderer = compatibility_selection(mode)
         return {'model_path': _canonical_path(self.model_path.text()), 'renderer': renderer}
 
     def load(self, snapshot):
@@ -278,7 +281,8 @@ class AvatarSettingsForm(QWidget):
             self.saved_revision = deepcopy(snapshot.get('revision'))
             self.progress = deepcopy(snapshot.get('progress', {}))
             self.model_path.setText(model)
-            self.backend.setCurrentIndex(self.backend.findData(selected['backend']))
+            mode = selected.get('graphics', selected['backend'])
+            self.backend.setCurrentIndex(self.backend.findData(mode))
             self.core_dll.setText(selected.get('core_dll', ''))
             self.core_sha256.setText(selected.get('core_sha256', ''))
             self.shader_directory.setText(selected.get('shader_dir', ''))
@@ -308,8 +312,9 @@ class AvatarSettingsForm(QWidget):
 
     def values(self):
         model = _path(self.model_path.text(), model=True)
-        if self.backend.currentData() == 'legacy':
-            return {'model_path': model, 'renderer': {'backend': 'legacy'}}
+        mode = self.backend.currentData()
+        if mode != 'native-core':
+            return {'model_path': model, 'renderer': compatibility_selection(mode)}
         bank_directory = _path(self.bank_directory.text()) if self.bank_directory.text().strip() else None
         bank = None
         if (bank_directory is not None and self._admitted_bank is not None
@@ -467,7 +472,9 @@ class AvatarSettingsForm(QWidget):
                 else:
                     widget.setText(indonesian if language == 'id' else english)
             for widget, entries in ((self.source_kind, (('Folder', 'Folder'), ('ZIP archive', 'Arsip ZIP'))),
-                                     (self.backend, (('Compatibility renderer', 'Perender kompatibilitas'), ('Native Core', 'Native Core'))),
+                                     (self.backend, (('Automatic (GPU or CPU)', 'Otomatis (GPU atau CPU)'),
+                                                     ('Native Core', 'Native Core'),
+                                                     ('CPU (software)', 'CPU (perangkat lunak)'))),
                                      (self.avatar_profile, (('Witch', 'Witch'),)),
                                      (self.body_mode, (('Full', 'Penuh'), ('Half', 'Setengah')))):
                 for index, pair in enumerate(entries):

@@ -76,6 +76,21 @@ def test_character_profile_offers_only_witch_in_both_languages(form):
         assert form.avatar_profile.currentText() == 'Witch'
 
 
+def test_software_choice_loads_and_survives_language_changes(form):
+    software = {'backend': 'legacy', 'graphics': 'software'}
+    form.load(snapshot(renderer=software))
+    assert not form.dirty and form.backend.currentData() == 'software'
+    assert not form.core_dll.isEnabled()
+    for language, label in (('id', 'CPU (perangkat lunak)'), ('en', 'CPU (software)')):
+        form.set_language(language)
+        assert form.backend.currentText() == label
+        assert not form.dirty and form.values()['renderer'] == software
+    choose(form.backend, 'legacy')
+    assert form.dirty and form.values()['renderer'] == {'backend': 'legacy'}
+    choose(form.backend, 'software')
+    assert not form.dirty
+
+
 def test_saved_standard_profile_remains_an_explicit_unsaved_witch_draft(form):
     saved = snapshot(renderer=native_renderer())
     saved['renderer']['framing']['profile'] = 'standard'
