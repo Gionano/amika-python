@@ -21,12 +21,16 @@ class EngineSettingsWindow(QDialog):
         self._closed = False
         self.retained_owners = []
         self.setWindowTitle('Local engines' if language == 'en' else 'Mesin lokal')
-        self.resize(760, 740)
+        from .theme import APP_STYLESHEET
+        self.setStyleSheet(APP_STYLESHEET)
+        self.resize(780, 740)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.form)
-        layout.addWidget(scroll)
+        layout.addWidget(scroll, 1)
         close = QPushButton('Close' if language == 'en' else 'Tutup', self)
         close.clicked.connect(self.close)
         layout.addWidget(close)
