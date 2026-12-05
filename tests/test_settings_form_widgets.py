@@ -112,6 +112,52 @@ def test_loaded_slot_params_timeouts_and_profile_extras_survive_explicit_edit(fo
     assert voice.values()['slots']['tts']['params']['prosody']['speed'] == 1.1
 
 
+def test_fish_progressive_playback_is_opt_in_and_preserves_other_params(forms):
+    value = document()
+    forms.load(value)
+    voice = forms.form('voice')
+    slot = voice.slots['tts']
+    playback = slot.progressive_playback
+    assert not playback.isHidden() and not playback.isEnabled() and not playback.isChecked()
+    slot.mode.setCurrentIndex(slot.mode.findData('saved'))
+    assert playback.isEnabled()
+    assert voice.values()['slots']['tts'] == value['slots']['tts']
+    playback.click()
+    params = {**value['slots']['tts']['params'], 'progressivePlayback': True}
+    assert voice.values()['slots']['tts']['params'] == params
+    assert json.loads(slot.params.toPlainText()) == params
+    revision = voice.revision
+    forms.set_language('id')
+    assert playback.text() == 'Putar audio lebih awal' and voice.revision == revision
+    playback.click()
+    assert voice.values()['slots']['tts']['params'] == {**params, 'progressivePlayback': False}
+
+
+def test_progressive_playback_checkbox_follows_advanced_json_and_selected_adapter(forms):
+    value = document()
+    value['profiles']['saved-eleven'] = {'adapter': 'elevenLabs', 'baseUrl': 'https://api.elevenlabs.io'}
+    forms.load(value)
+    voice = forms.form('voice')
+    slot = voice.slots['tts']
+    playback = slot.progressive_playback
+    slot.mode.setCurrentIndex(slot.mode.findData('saved'))
+    slot.profile.setCurrentIndex(slot.profile.findData('saved-eleven'))
+    assert playback.isHidden() and not playback.isEnabled()
+    slot.profile.setCurrentIndex(slot.profile.findData('saved-fish'))
+    assert not playback.isHidden() and playback.isEnabled()
+    edit(slot)
+    slot.params.setPlainText('{"progressivePlayback": true}')
+    assert playback.isChecked()
+    slot.adapter.setCurrentIndex(slot.adapter.findData('elevenLabs'))
+    assert playback.isHidden()
+    slot.adapter.setCurrentIndex(slot.adapter.findData('fishAudio'))
+    assert playback.isChecked()
+    slot.params.setPlainText('{"progressivePlayback": "true"}')
+    assert not playback.isEnabled()
+    with pytest.raises(SettingsError):
+        voice.values()
+
+
 def test_blank_key_keeps_credential_and_explicit_delete_is_origin_bound(forms):
     forms.load(document())
     voice = forms.form('voice')
@@ -218,12 +264,23 @@ def test_model_specific_capability_is_available_without_constructing_provider(fo
 def test_changing_default_adapter_updates_origin_while_custom_endpoint_stays_explicit(forms):
     slot = forms.form('voice').slots['tts']
     edit(slot)
-    assert slot.base_url.text() == 'wss://api.fish.audio/v1/tts'
+    assert slot.base_url.text() == 'wss://api.fish.audio/v1/tts/live'
     slot.adapter.setCurrentIndex(slot.adapter.findData('elevenLabs'))
     assert slot.base_url.text() == 'https://api.elevenlabs.io'
+    slot.adapter.setCurrentIndex(slot.adapter.findData('fishAudio'))
+    assert slot.base_url.text() == 'wss://api.fish.audio/v1/tts/live'
+    slot.adapter.setCurrentIndex(slot.adapter.findData('elevenLabs'))
     slot.base_url.setText('https://custom-provider.test/v1')
     slot.adapter.setCurrentIndex(slot.adapter.findData('fishAudio'))
     assert slot.base_url.text() == 'https://custom-provider.test/v1'
+
+
+def test_switching_from_saved_legacy_fish_default_updates_url(forms):
+    forms.load(document())
+    slot = forms.form('voice').slots['tts']
+    edit(slot)
+    slot.adapter.setCurrentIndex(slot.adapter.findData('elevenLabs'))
+    assert slot.base_url.text() == 'https://api.elevenlabs.io'
 
 
 def test_skip_disables_only_feature_preferences_and_clears_private_inputs(forms):

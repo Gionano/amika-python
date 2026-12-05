@@ -3,7 +3,7 @@
 from copy import deepcopy
 import json
 
-from PySide6.QtCore import QObject, QSignalBlocker, Signal
+from PySide6.QtCore import QObject, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                               QGroupBox, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
                               QSpinBox, QVBoxLayout, QWidget)
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog
 from amika.desktop.capture import MAX_DIMENSION
 from amika.providers.registry import CAPABILITIES, SLOT_CAPABILITIES
 from amika.providers.adapters import deep_merge
+from amika.providers.tts import FISH_AUDIO_WS_URL, LEGACY_FISH_AUDIO_WS_URL
 from amika.settings.schema import (ADAPTER_NAMES, FOLLOW_LLM_SLOTS, SETTINGS_LIMIT,
                                    SLOT_NAMES, VISION_ANALYSIS_FIELDS, VISION_IMAGE_FIELDS,
                                    SettingsError, endpoint, identifier, validate_profile,
@@ -62,7 +63,7 @@ SLOT_LABELS = {
 }
 DEFAULT_URLS = {'openaiCompatible': 'https://api.openai.com/v1',
                 'anthropicNative': 'https://api.anthropic.com/v1',
-                'fishAudio': 'wss://api.fish.audio/v1/tts', 'elevenLabs': 'https://api.elevenlabs.io',
+                'fishAudio': FISH_AUDIO_WS_URL, 'elevenLabs': 'https://api.elevenlabs.io',
                 'localEmbedding': 'http://127.0.0.1:8002'}
 _TRANSLATIONS = {}
 
@@ -184,7 +185,8 @@ class ProviderEditor(QGroupBox):
         self.delete_key.toggled.connect(self.changed)
 
     def _adapter_changed(self, *_):
-        if self.base_url.text() in DEFAULT_URLS.values():
+        current_url = self.base_url.text()
+        if current_url in DEFAULT_URLS.values() or current_url == LEGACY_FISH_AUDIO_WS_URL:
             self.base_url.setText(DEFAULT_URLS[self.adapter.currentData()])
         self.changed.emit()
 
@@ -226,6 +228,7 @@ class SlotEditor(QGroupBox):
     """Select a saved profile or explicitly edit the provider for one native slot."""
 
     changed = Signal()
+    _PROFILE_ADAPTER_ROLE = Qt.ItemDataRole.UserRole + 1
 
     def __init__(self, slot, parent, language='en'):
         super().__init__(_text(language, *SLOT_LABELS[slot]), parent)
@@ -256,6 +259,14 @@ class SlotEditor(QGroupBox):
         form.addRow(_text(language, 'Configuration', 'Konfigurasi'), self.mode)
         form.addRow(_text(language, 'Saved provider', 'Penyedia tersimpan'), self.profile)
         form.addRow(_text(language, 'Model', 'Model'), self.model)
+        self.progressive_playback = None
+        if slot == 'tts':
+            self.progressive_playback = QCheckBox(_text(language, 'Start playback earlier', 'Putar audio lebih awal'))
+            form.addRow(self.progressive_playback)
+            self.progressive_playback.toggled.connect(self._set_progressive_playback)
+            self.profile.currentIndexChanged.connect(self._sync_progressive_playback)
+            self.adapter.currentIndexChanged.connect(self._sync_progressive_playback)
+            self.params.textChanged.connect(self._sync_progressive_playback)
         form.addRow(_text(language, 'Parameters JSON', 'JSON parameter'), self.params)
         form.addRow(_text(language, 'Timeouts JSON (ms)', 'JSON batas waktu (ms)'), self.timeouts)
         layout = QVBoxLayout(self)
@@ -275,7 +286,39 @@ class SlotEditor(QGroupBox):
         self.provider.setEnabled(mode == 'edit')
         for field in (self.model, self.params, self.timeouts):
             field.setEnabled(mode in ('saved', 'edit'))
+        self._sync_progressive_playback()
         self.changed.emit()
+
+    def _sync_progressive_playback(self, *_):
+        checkbox = self.progressive_playback
+        if checkbox is None:
+            return
+        mode = self.mode.currentData()
+        adapter = (self.adapter.currentData() if mode == 'edit'
+                   else self.profile.currentData(self._PROFILE_ADAPTER_ROLE))
+        visible = adapter == 'fishAudio' and mode in ('unchanged', 'saved', 'edit')
+        checkbox.setVisible(visible)
+        value = None
+        if visible:
+            try:
+                value = _object(self.params.toPlainText()).get('progressivePlayback', False)
+            except SettingsError:
+                pass
+        with QSignalBlocker(checkbox):
+            checkbox.setChecked(value is True)
+        checkbox.setEnabled(mode in ('saved', 'edit') and type(value) is bool)
+
+    def _set_progressive_playback(self, enabled):
+        if not self.progressive_playback.isEnabled():
+            return
+        try:
+            params = _object(self.params.toPlainText())
+            params['progressivePlayback'] = enabled
+            draft = _json(params)
+        except (SettingsError, ValueError):
+            self._sync_progressive_playback()
+            return
+        self.params.setPlainText(draft)
 
     def load(self, document):
         profiles = document.get('profiles', {})
@@ -286,6 +329,8 @@ class SlotEditor(QGroupBox):
         for name, profile in profiles.items():
             if profile and _supports(profile, self.slot):
                 self.profile.addItem(name, name)
+                if self.progressive_playback is not None:
+                    self.profile.setItemData(self.profile.count() - 1, profile['adapter'], self._PROFILE_ADAPTER_ROLE)
         selected = self.profile.findData(value.get('profile'))
         self.profile.setCurrentIndex(max(0, selected))
         default = {'adapter': self.adapter.itemData(0), 'baseUrl': DEFAULT_URLS[self.adapter.itemData(0)]}
@@ -343,8 +388,13 @@ class FormWidget(QWidget):
             widget.toggled.connect(self._edited)
             layout.addWidget(widget)
         if step in ('voice', 'hearing', 'vision'):
-            label = QLabel(_text(language, 'Saving does not start audio or capture. Provider checks are explicit.',
-                                 'Menyimpan tidak memulai audio atau tangkapan. Uji penyedia dilakukan secara eksplisit.'))
+            if step == 'vision':
+                hint = ('Start the camera or share your screen in Vision Monitor. Configure a vision provider for image analysis.',
+                        'Aktifkan kamera atau bagikan layar di Monitor penglihatan. Atur penyedia penglihatan untuk analisis gambar.')
+            else:
+                hint = ('Saving does not start audio or capture. Provider checks are explicit.',
+                        'Menyimpan tidak memulai audio atau tangkapan. Uji penyedia dilakukan secara eksplisit.')
+            label = QLabel(_text(language, *hint))
             label.setWordWrap(True)
             layout.addWidget(label)
         if step == 'pap':
