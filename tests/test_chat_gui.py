@@ -8,6 +8,8 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QInputMethod, QInputMethodEvent, QPalette, QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -83,6 +85,65 @@ def test_opening_chat_never_loads_credentials_or_contacts_a_provider(chat, tmp_p
     assert not tmp_path.joinpath('settings.json').exists()
     assert not tmp_path.joinpath('secrets.dat').exists()
     assert window.send_button.isEnabled() and not window.stop_button.isEnabled()
+
+
+@pytest.mark.parametrize('language,entry,camera,screen,both', [
+    ('en', 'Camera', 'Camera active', 'Screen active', 'Screen active\nCamera active'),
+    ('id', 'Kamera', 'Kamera aktif', 'Layar aktif', 'Layar aktif\nKamera aktif'),
+])
+def test_chat_vision_status_follows_live_frames_with_the_monitor_closed(chat, app, language, entry,
+                                                                        camera, screen, both):
+    from amika.vision.session import VisionSession
+    from test_vision_session import Capture, Clock
+
+    workers = []
+
+    def capture(**kwargs):
+        worker = Capture(**kwargs)
+        workers.append(worker)
+        return worker
+
+    def session_factory(registry_factory):
+        return VisionSession(registry_factory, capture_factory=capture, clock=Clock())
+
+    window = chat(language=language, vision_session_factory=session_factory)
+    window.resize(900, 600)
+    window.show()
+    window.vision.set_permissions(True, False, True)
+    button = window.sidebar.share
+    until(lambda: button.text() == entry and button.isEnabled(), app)
+    assert button.sizeHint().width() <= button.width()
+    button.click()
+    monitor = window.vision.monitors[-1]
+    session = monitor.session
+    assert not workers
+    try:
+        assert session.set_source('webcam', True, b'fixture-camera')
+        session.tick()
+        window.sidebar.update_state()
+        assert button.text() == entry
+        monitor.close()
+        workers[0].emit()
+        until(lambda: button.text() == camera, app)
+        button.click()
+        reopened = window.vision.monitors[-1]
+        assert reopened.isVisible() and reopened.session is session and len(workers) == 1
+        window.vision.set_permissions(True, True, True)
+        assert session.set_source('screen', True, (0, 0, 64, 48))
+        session.tick()
+        reopened.close()
+        workers[1].emit()
+        until(lambda: button.text() == both, app)
+        assert button.sizeHint().width() <= button.width()
+        assert button.accessibleName() == both.replace('\n', ', ')
+        assert session.set_source('webcam', False)
+        until(lambda: button.text() == screen, app)
+        window.vision.set_permissions(True, False, False)
+        until(lambda: not button.isEnabled(), app)
+        assert not button.property('sharing') and all(worker.cancelled for worker in workers)
+    finally:
+        for worker in workers:
+            worker.stop()
 
 
 def test_streamed_bubble_is_plain_text_and_gui_remains_responsive(chat, app):
@@ -299,3 +360,101 @@ def test_deep_failure_retains_delivered_surface_and_shows_stage_warning(chat, ap
     until(lambda: window.active_turn is None, app)
     assert window._history[-1]['content'] == 'Aku dengar.'
     assert window.status.text() == window.labels['partial'] and window.send_button.isEnabled()
+
+
+def test_composer_enter_shift_enter_and_ime_commit(chat, app, monkeypatch):
+    provider = GatedProvider()
+    window = chat(lambda: Registry(provider))
+    window.show()
+    composer = window.input
+    composer.setFocus()
+    QTest.keyClick(composer, Qt.Key.Key_Return)
+    assert window.active_turn is None and composer.toPlainText() == ''
+    composer.setPlainText('line')
+    composer.moveCursor(QTextCursor.MoveOperation.End)
+    QTest.keyClick(composer, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert composer.toPlainText() == 'line\n' and window.active_turn is None
+
+    # The native input method responds to the commit request with its composed text.
+    def commit(_ime):
+        event = QInputMethodEvent()
+        event.setCommitString('魔女')
+        QApplication.sendEvent(composer, event)
+
+    QApplication.sendEvent(composer, QInputMethodEvent('まじょ', []))
+    monkeypatch.setattr(QInputMethod, 'commit', commit)
+    QTest.keyClick(composer, Qt.Key.Key_Return)
+    assert composer.toPlainText() == 'line\n魔女' and window.active_turn is None
+    QTest.keyClick(composer, Qt.Key.Key_Return)
+    until(lambda: window._active is not None and provider.entered.is_set(), app)
+    assert window._active.user_text == 'line\n魔女'
+    assert window.stop_button.isVisible() and not window.send_button.isVisible()
+    window.stop_button.click()
+    until(lambda: window.active_turn is None, app)
+    assert window.status.text() == window.labels['cancelled']
+    assert window.send_button.isVisible() and not window.stop_button.isVisible()
+
+
+def test_transcript_tracks_latest_and_holds_older_reading_position(chat, app):
+    window = chat()
+    window.resize(1280, 540)
+    window.show()
+    log = window.sidebar.log
+    bar = log.verticalScrollBar()
+    for i in range(14):
+        window._bubble('Amika', f'{i}. A conversation message.')
+    until(lambda: bar.maximum() > 200 and bar.value() == bar.maximum(), app)
+    bar.setValue(20)
+    reader_position = bar.value()
+    newest = window._bubble(window.labels['you'], 'Read later.')
+    newest.append(' A fresh reply while looking at older messages.')
+    until(window.sidebar.new_messages.isVisible, app)
+    assert bar.value() == reader_position
+    window.sidebar.new_messages.click()
+    until(lambda: not window.sidebar.new_messages.isVisible() and bar.value() == bar.maximum(), app)
+    newest.append(' More content.' * 30)
+    until(lambda: bar.value() == bar.maximum() and newest.body.verticalScrollBar().maximum() == 0, app)
+    assert window.clear_chat()
+    assert window.sidebar.empty_title.isVisible() and not window.sidebar.new_messages.isVisible()
+
+
+@pytest.mark.parametrize('base,ink', [('#222222', '#ffffff'), ('#ffffff', '#111111')])
+def test_sidebar_colors_alignment_wrapping_and_pinned_composer(chat, app, base, ink):
+    previous = QPalette(app.palette())
+    palette = QPalette(previous)
+    for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base):
+        palette.setColor(role, QColor(base))
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+        palette.setColor(role, QColor(ink))
+    app.setPalette(palette)
+    try:
+        window = chat()
+        window.resize(1600, 800)
+        window.show()
+        # Windows can constrain a requested size to the scaled monitor's work area.
+        until(lambda: window.sidebar.width() == max(280, window.width() // 5), app)
+        first = window._bubble('Amika', 'Hello')
+        second = window._bubble(window.labels['you'], 'Hi')
+        until(lambda: second.x() > first.x() and first.isVisible(), app)
+        for bubble, fill in ((first, '#ffffff'), (second, '#f0eaf8')):
+            image = bubble.grab().toImage()
+            assert image.pixelColor(image.width() // 2, image.height() - 5).name() == fill
+            assert bubble.body.palette().color(QPalette.ColorRole.Text).name() == '#30283d'
+            assert bubble.body.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+        assert window.sidebar.grab().toImage().pixelColor(1, 1).name() == '#f7f4fc'
+        unbroken = window._bubble('Amika', 'longword' * 160)
+        window.resize(856, 460)
+        window.sidebar.controls.button.click()
+        until(lambda: window.sidebar.width() == 280 and unbroken.height() >= unbroken.body.height()
+              and unbroken.body.height() > 200, app)
+        assert window.input.isVisible() and window.sidebar.controls.panel.isVisible()
+        assert window.sidebar.controls.panel.verticalScrollBar().maximum() > 0
+        assert window.input.geometry().bottom() < window.sidebar.height()
+        assert unbroken.width() <= window.sidebar.log.viewport().width()
+        assert unbroken.body.horizontalScrollBar().maximum() == 0
+        assert unbroken.body.verticalScrollBar().maximum() == 0
+        window.sidebar.activity.button.click()
+        assert window.sidebar.activity.panel.isVisible() and not window.sidebar.controls.panel.isVisible()
+        assert window.input.isVisible()
+    finally:
+        app.setPalette(previous)
