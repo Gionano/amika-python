@@ -3,10 +3,11 @@
 import base64
 from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import dataclass
 import time
 import uuid
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QImage
 
 from amika.avatar.render_process import PRESENTATION_FIELDS, RendererProcess, _geometry
@@ -17,6 +18,16 @@ from amika.avatar.animation_events import (
     AnimationWireError, MotionHandle, animation_batch, motion_ack, motion_cancel_options,
     motion_handle, motion_start_options,
 )
+
+
+@dataclass
+class _SurfaceRequest:
+    acknowledgment: str
+    identity: str
+    target: str
+    before_frame: int
+    scene_sequence: int = 0
+    frame_deadline: float = 0.
 
 
 class NativeAvatarProxy(QObject):
@@ -34,6 +45,8 @@ class NativeAvatarProxy(QObject):
     motion_started = Signal(object)
     motion_cancelled = Signal(object)
     animation_events = Signal(object)
+    scene_frame_changed = Signal()
+    presentation_target_changed = Signal(str)
 
     def __init__(self, lease, *, prototype_motion=False, process_factory=RendererProcess,
                  renderer_selection=None, model_session=1):
@@ -47,6 +60,8 @@ class NativeAvatarProxy(QObject):
         if renderer_selection is not None:
             options.update(renderer_selection=deepcopy(self.renderer_selection),
                            model_session=model_session)
+        elif model_session != 1:
+            options["model_session"] = model_session
         self.process = process_factory(lease, **options)
         self._report = {"frames": 0, "error_type": None, "resource_cleanup_error_type": None}
         self._image = QImage()
@@ -54,6 +69,8 @@ class NativeAvatarProxy(QObject):
         self._expression_commands = {}
         self._display_commands = {}
         self._playback_commands = {}
+        self._playback_position_id = None
+        self._pending_playback_position = None
         self._configure_commands = {}
         self._motion_commands = {}
         self._motion_owner = object()
@@ -61,8 +78,13 @@ class NativeAvatarProxy(QObject):
         self._animation_sequence = self._animation_frame_generation = 0
         self._polling = False
         self._playback_sequence = 0
-        self._activation_id = None
-        self._activation_frame = 0
+        self._surface_request = None
+        self._target = "desktop"
+        self._scene_sequence = 0
+        self._scene_image = QImage()
+        self._scene_streaming = True
+        self._frame_notifier = None
+        self._notified_frames = None
         self._shown = False
         self._presentation = (True, False)
         self._edit_mode = False
@@ -85,15 +107,129 @@ class NativeAvatarProxy(QObject):
         self.timer.start()
         self._poll()
 
-    def activate(self, geometry=None):
+    def activate(self, geometry=None, *, target="desktop"):
         if self._closing or self._failed or not self.render_ready:
             return False
-        self._activation_id = uuid.uuid4().hex
-        self._activation_frame = self._report["frames"]
-        command = {"kind": "activate", "id": self._activation_id}
+        return self._request_surface("activate", target, geometry)
+
+    def _request_surface(self, kind, target, geometry):
+        if target not in ("desktop", "scene"):
+            raise ValueError("Unknown avatar presentation target.")
+        identity = uuid.uuid4().hex
+        command = {"kind": kind, "id": identity}
+        if kind == "surface" or target == "scene":
+            command["target"] = target
         if geometry is not None:
             command["geometry"] = geometry
-        return self.process.send(command)
+        if not self.process.send(command):
+            return False
+        acknowledgment = "activated" if kind == "activate" else "surface_ack"
+        self._surface_request = _SurfaceRequest(acknowledgment, identity, target, self._report["frames"])
+        return True
+
+    @property
+    def presentation_target(self):
+        return self._target
+
+    def set_presentation_target(self, target, geometry=None):
+        if (not self._shown or self._closing or self._failed or self.process.stopped
+                or self.presentation_pending or self._display_commands):
+            return False
+        return target == self._target or self._request_surface("surface", target, geometry)
+
+    def scene_image(self):
+        if self._closing or self._failed or not self._shown or self._target != "scene":
+            return QImage()
+        return QImage(self._scene_image)
+
+    def set_scene_streaming(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("Scene streaming requires a Boolean.")
+        if not self._closing and not self._failed and self._scene_streaming != enabled:
+            self.process.set_scene_streaming(enabled)
+            self._scene_streaming = enabled
+            self._sync_frame_notifier()
+
+    def _sync_frame_notifier(self):
+        frames = None
+        if self._target == "scene" and self._shown and self._scene_streaming:
+            get_source = getattr(self.process, "scene_frame_source", None)
+            frames = get_source() if get_source else None
+        if frames is self._notified_frames:
+            return
+        self._stop_frame_notifier()
+        if frames is not None and frames.frame_ready_handle:
+            from PySide6.QtCore import QWinEventNotifier
+            from shiboken6 import VoidPtr
+            self._notified_frames = frames
+            self._frame_notifier = QWinEventNotifier(VoidPtr(frames.frame_ready_handle), self)
+            self._frame_notifier.activated.connect(self._poll)
+
+    def _stop_frame_notifier(self):
+        if self._frame_notifier is not None:
+            # Qt borrows the HANDLE. Unregister before dropping the mapping owner.
+            self._frame_notifier.setEnabled(False)
+            self._frame_notifier.activated.disconnect(self._poll)
+            self._frame_notifier.deleteLater()
+            self._frame_notifier = None
+            self._notified_frames = None
+
+    def _acknowledge_surface(self, payload, request):
+        if self._report.get("frames", 0) <= request.before_frame or self._report.get("error_type"):
+            return
+        if (payload.get("target", "desktop") != request.target
+                or self._report.get("renderer_visible") is not (request.target == "desktop")):
+            raise ValueError("Renderer activated an unexpected surface.")
+        if request.target == "desktop":
+            self._finish_surface(request)
+        else:
+            sequence = payload["scene_sequence"]
+            if type(sequence) is not int or sequence <= self._scene_sequence:
+                raise ValueError("Renderer acknowledged an old scene frame.")
+            request.scene_sequence = sequence
+            request.frame_deadline = time.monotonic() + 5
+
+    def _finish_surface(self, request):
+        self._surface_request = None
+        self._target = request.target
+        self._shown = True
+        self._sync_frame_notifier()
+        self._presentation, self._edit_mode = (True, False), False
+        if request.target == "desktop":
+            self._scene_image = QImage()
+        if request.acknowledgment == "activated":
+            self.activated.emit()
+        else:
+            self.presentation_target_changed.emit(request.target)
+
+    def _read_scene_frame(self):
+        request = self._surface_request
+        if request is not None:
+            if not request.scene_sequence:
+                return
+        elif not self._shown or self._target != "scene" or not self._scene_streaming:
+            return
+        after = max(self._scene_sequence, request.scene_sequence - 1) if request else self._scene_sequence
+        frame = self.process.read_scene_frame(after=after)
+        if (frame is None or frame.model_session != self.model_session
+                or frame.sequence <= after):
+            if request is not None and time.monotonic() >= request.frame_deadline:
+                raise ValueError("Renderer scene frame was unavailable.")
+            return
+        from amika.avatar.scene_frames import MAX_SCENE_HEIGHT, MAX_SCENE_WIDTH
+        if (not 0 < frame.width <= MAX_SCENE_WIDTH or not 0 < frame.height <= MAX_SCENE_HEIGHT
+                or len(frame.rgba) != frame.width * frame.height * 4):
+            raise ValueError("Invalid scene frame size.")
+        # The frame owns immutable bytes. Detach the Qt image so widgets may safely
+        # retain an implicitly-shared copy even after the worker and mapping close.
+        image = QImage(frame.rgba, frame.width, frame.height, 4 * frame.width, QImage.Format.Format_RGBA8888).copy()
+        if image.isNull():
+            raise ValueError("Invalid scene image.")
+        self._scene_sequence, self._scene_image = frame.sequence, image
+        if request is None:
+            self.scene_frame_changed.emit()
+        else:
+            self._finish_surface(request)
 
     def _update(self, payload):
         report = payload.get("report")
@@ -112,23 +248,32 @@ class NativeAvatarProxy(QObject):
         if self._failed or self._closing:
             return
         self._failed = True
+        self._stop_frame_notifier()
         self.render_ready = False
         self.render_error = code
         self._report["error_type"] = code
         self._display_commands.clear()
-        self._playback_commands.clear()
+        self._clear_playback_commands()
         self._configure_commands.clear()
         self._motion_commands.clear()
+        self._surface_request = None
+        self._scene_image = QImage()
         self._presentation_request = None
         self._caption_pending = self._caption_next = None
         self.failed.emit(code)
 
+    @Slot()
     def _poll(self):
-        if self._polling:
+        if self._polling or self._closed:
             return
         self._polling = True
         try:
             self._poll_events()
+            if self.process.stopped:
+                # The controller can publish its final close proof while Qt
+                # handles the preceding batch. Drain it before releasing the lease.
+                self._poll_events()
+                self._release()
         finally:
             self._polling = False
 
@@ -162,6 +307,11 @@ class NativeAvatarProxy(QObject):
             if (event.kind == "display_ack"
                     and event.payload.get("id") not in self._display_commands):
                 continue
+            if event.kind in ("activated", "surface_ack"):
+                request = self._surface_request
+                if (request is None or event.kind != request.acknowledgment
+                        or event.payload.get("id") != request.identity):
+                    continue
             try:
                 if event.kind == "display_ack":
                     display_report = event.payload.get("report", {})
@@ -183,24 +333,22 @@ class NativeAvatarProxy(QObject):
                     self._expressions = tuple(event.payload.get("expressions", ()))
                     self.render_ready = True
                     self.ready.emit()
-                elif event.kind == "activated":
-                    if (event.payload.get("id") != self._activation_id
-                            or self._report.get("frames", 0) <= self._activation_frame
-                            or self._report.get("error_type")):
-                        continue
-                    self._shown = True
-                    self.activated.emit()
+                elif event.kind in ("activated", "surface_ack"):
+                    self._acknowledge_surface(event.payload, request)
                 elif event.kind == "expression_ack":
                     name = self._expression_commands.pop(event.payload.get("id"), None)
                     if name is not None and event.payload.get("accepted") is True:
                         self.expression_applied.emit(name)
                 elif event.kind == "playback_ack":
-                    sequence = self._playback_commands.pop(event.payload.get("id"), None)
+                    identity = event.payload.get("id")
+                    sequence = self._playback_commands.pop(identity, None)
                     if sequence is not None:
                         if (type(event.payload.get("sequence")) is not int
                                 or event.payload["sequence"] != sequence
                                 or event.payload.get("accepted") is not True):
                             raise ValueError("Playback delivery was not accepted")
+                        if identity == self._playback_position_id:
+                            self._playback_position_id = None
                         self.playback_applied.emit(sequence)
                 elif event.kind == "configure_ack":
                     options = self._configure_commands.pop(event.payload.get("id"), None)
@@ -214,7 +362,7 @@ class NativeAvatarProxy(QObject):
                             raise ValueError("Invalid overlay presentation acknowledgment")
                         self._presentation, self._edit_mode = applied[:2], applied[2]
                         self._presentation_request = None
-                elif event.kind == "placement_changed" and self._shown:
+                elif event.kind == "placement_changed" and self._shown and self._target == "desktop":
                     bounds = _geometry(event.payload["geometry"])
                     self.placement_changed.emit(bounds)
                 elif event.kind == "caption_ack" and event.payload.get("id") == self._caption_pending:
@@ -249,14 +397,16 @@ class NativeAvatarProxy(QObject):
                     if (type(session) is int and session != self.model_session):
                         continue
                     payload = animation_batch(event.payload)
-                    if (not self._shown or self.renderer_selection["backend"] != "native-core"
+                    scene_ack = self._surface_request is not None and self._surface_request.scene_sequence
+                    if (not (self._shown or scene_ack) or self.renderer_selection["backend"] != "native-core"
                             or payload["model_session"] != self.model_session
                             or payload["sequence"] != self._animation_sequence + 1
                             or payload["frame_generation"] <= self._animation_frame_generation):
                         raise AnimationWireError()
                     self._animation_sequence = payload["sequence"]
                     self._animation_frame_generation = payload["frame_generation"]
-                    self.animation_events.emit(deepcopy(payload))
+                    if self._shown:
+                        self.animation_events.emit(deepcopy(payload))
                 elif event.kind == "display_ack":
                     request = self._display_commands.pop(event.payload.get("id"), None)
                     if request is not None:
@@ -269,10 +419,14 @@ class NativeAvatarProxy(QObject):
             except (ValueError, TypeError, KeyError):
                 self._fail("renderer_protocol")
                 self.process.cancel()
-        if self.process.stopped:
-            self._release()
-        else:
+        if not self._closing and not self._failed and not ended and not self.process.stopped:
+            try:
+                self._read_scene_frame()
+            except (TypeError, ValueError, OSError):
+                self._fail("renderer_protocol")
+                self.process.cancel()
             self._flush_caption()
+            self._flush_playback_position()
 
     def _release(self):
         if self._closed:
@@ -280,6 +434,9 @@ class NativeAvatarProxy(QObject):
         if not self.shutdown_flags:
             self.resource_cleanup_error = self.resource_cleanup_error or "unverified_native_cleanup"
         self._closed = True
+        self._stop_frame_notifier()
+        self._clear_playback_commands()
+        self._scene_image = QImage()
         self._shown = self._owns_sdk = self.render_ready = False
         self.timer.stop()
         if self._lease is not None:
@@ -317,8 +474,6 @@ class NativeAvatarProxy(QObject):
         if (type(session) is int and 1 <= session <= MAX_COUNTER
                 and session != self.model_session):
             return False
-        if self.renderer_selection["backend"] != "native-core":
-            return False
         try:
             admitted = validate_playback_event(event)
         except (ValueError, TypeError, KeyError):
@@ -326,18 +481,46 @@ class NativeAvatarProxy(QObject):
             return False
         if admitted.sequence <= self._playback_sequence:
             return False
-        if (not self.render_ready
-                or len(self._playback_commands) + len(self._configure_commands)
-                    + len(self._motion_commands) >= 16):
-            self._retire_playback()
+        if not self.render_ready:
+            return self._retire_playback()
+        if admitted.operation == "position":
+            # Positions are cumulative. Retain only the newest snapshot while
+            # the worker acknowledges the current one.
+            self._pending_playback_position = admitted
+            self._playback_sequence = admitted.sequence
+            return self._flush_playback_position()
+        # A control carries its own clock snapshot and supersedes deferred
+        # positions. It must still be queued before any later position.
+        self._pending_playback_position = None
+        if self._playback_queue_full():
+            return self._retire_playback()
+        if not self._enqueue_playback(admitted):
             return False
+        self._playback_sequence = admitted.sequence
+        return True
+
+    def _clear_playback_commands(self):
+        self._playback_commands.clear()
+        self._playback_position_id = self._pending_playback_position = None
+
+    def _playback_queue_full(self):
+        return len(self._playback_commands) + len(self._configure_commands) + len(self._motion_commands) >= 16
+
+    def _flush_playback_position(self):
+        if (self._pending_playback_position is None or self._playback_position_id is not None
+                or self._playback_queue_full()):
+            return True
+        event, self._pending_playback_position = self._pending_playback_position, None
+        return self._enqueue_playback(event)
+
+    def _enqueue_playback(self, admitted):
         identity = uuid.uuid4().hex
         command = {"kind": "playback", "id": identity, "event": event_to_wire(admitted)}
         if not self.process.send(command):
-            self._retire_playback()
-            return False
+            return self._retire_playback()
         self._playback_commands[identity] = admitted.sequence
-        self._playback_sequence = admitted.sequence
+        if admitted.operation == "position":
+            self._playback_position_id = identity
         return True
 
     def configure_overlay(self, **options):
@@ -460,18 +643,19 @@ class NativeAvatarProxy(QObject):
         return self.grabFramebuffer()
 
     def isVisible(self):
-        return self._shown and self._presentation[0] and not self.process.stopped
+        return self.presentation is not None and self._presentation[0]
 
     @property
     def presentation(self):
         """Acknowledged visibility and click-through for the current active child."""
-        if self._shown and self.render_ready and not self._closing and not self.process.stopped:
+        if (self._shown and self._target == "desktop" and self.render_ready
+                and not self._closing and not self.process.stopped):
             return self._presentation
         return None
 
     @property
     def presentation_pending(self):
-        return self._presentation_request is not None
+        return self._presentation_request is not None or self._surface_request is not None
 
     @property
     def edit_mode(self):
@@ -511,10 +695,13 @@ class NativeAvatarProxy(QObject):
     def close(self):
         if not self._closing:
             self._closing = True
+            self._stop_frame_notifier()
             self._display_commands.clear()
-            self._playback_commands.clear()
+            self._clear_playback_commands()
             self._configure_commands.clear()
             self._motion_commands.clear()
+            self._surface_request = None
+            self._scene_image = QImage()
             self._presentation_request = None
             self._caption_pending = self._caption_next = None
             self._shown = False
@@ -532,8 +719,6 @@ class NativeAvatarProxy(QObject):
         self.close()
         stopped = self.process.close(timeout=timeout)
         self._poll()
-        if stopped and self.process.stopped:
-            self._release()
         return (stopped and self._closed and not self.resource_cleanup_error
                 and all(self.shutdown_flags.get(key) is True for key in
                         ("window_closed", "sdk_owner_released", "snapshot_pins_released")))

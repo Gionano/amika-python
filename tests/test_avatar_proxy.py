@@ -2,11 +2,15 @@
 
 from copy import deepcopy
 from pathlib import Path
+import multiprocessing
+import sys
 
 import pytest
+from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from amika.avatar.render_process import RendererEvent
+from amika.avatar.scene_frames import SceneFrame, SceneFrameBuffer
 from amika.audio.clock import PlaybackClock
 from amika.avatar.playback_events import event_to_wire, playback_event
 from amika.ui.avatar_proxy import NativeAvatarProxy
@@ -21,6 +25,16 @@ class Process:
         self.close_allowed = True
         self.send_allowed = True
         self.close_timeouts = []
+        self.scene_frame = None
+        self.reads = []
+        self.streaming = True
+
+    def read_scene_frame(self, after=0):
+        self.reads.append(after)
+        return self.scene_frame
+
+    def set_scene_streaming(self, enabled):
+        self.streaming = enabled
 
     def poll(self):
         return self.batches.pop(0) if self.batches else ()
@@ -136,6 +150,110 @@ def test_only_matching_activation_with_a_new_frame_can_show_avatar(proxy_fixture
     process.emit(activated(identity, 2))
     proxy._poll()
     assert seen["activated"] == [True] and proxy.isVisible()
+
+
+def ack_surface(proxy, process, kind, frames, target, sequence=0):
+    payload = {"id": process.commands[-1]["id"], "target": target,
+               "before_frame": frames - 1, "report": report(frames, visible=target == "desktop")}
+    if target == "scene":
+        payload["scene_sequence"] = sequence
+    process.emit(RendererEvent(kind, payload))
+    proxy._poll()
+
+
+@pytest.mark.parametrize("backend", ["legacy", "native-core"])
+def test_only_current_shared_frame_proves_scene_activation_and_same_worker_switch(proxy_fixture, backend):
+    selection = {"backend": "legacy"} if backend == "legacy" else native_selection()
+    proxy, process, _, seen = proxy_fixture(renderer_selection=selection, model_session=4)
+    ready(proxy, process)
+    assert proxy.activate(target="scene")
+    assert process.commands[-1]["target"] == "scene"
+    first = SceneFrame(4, 12, 1, 1, bytes((71, 82, 93, 104)))
+    process.scene_frame = SceneFrame(3, 15, 1, 1, bytes(4))
+    ack_surface(proxy, process, "activated", 2, "scene", sequence=12)
+    assert seen["activated"] == [] and proxy.presentation_pending and proxy.scene_image().isNull()
+    process.scene_frame = SceneFrame(4, 11, 1, 1, bytes(4))
+    proxy._poll()
+    assert seen["activated"] == []
+    proxy.set_scene_streaming(False)
+    process.scene_frame = first
+    proxy._poll()
+    assert seen["activated"] == [True] and proxy.presentation_target == "scene"
+    assert not proxy.isVisible() and proxy.presentation is None and not proxy.presentation_pending
+    retained = proxy.scene_image()
+    assert retained.pixelColor(0, 0).getRgb() == (71, 82, 93, 104)
+    updates, targets = [], []
+    proxy.scene_frame_changed.connect(lambda: updates.append(proxy.scene_image().pixelColor(0, 0).alpha()))
+    proxy.presentation_target_changed.connect(targets.append)
+    process.scene_frame = SceneFrame(4, 13, 1, 1, bytes((2, 3, 4, 5)))
+    proxy._poll()
+    assert not updates and not process.streaming
+    proxy.set_scene_streaming(True)
+    proxy._poll()
+    proxy._poll()
+    assert updates == [5] and retained.pixelColor(0, 0).getRgb() == (71, 82, 93, 104)
+
+    geometry = [-400, 28, 420, 620]
+    assert proxy.set_presentation_target("desktop", geometry)
+    assert process.commands[-1]["kind"] == "surface" and process.commands[-1]["geometry"] == geometry
+    ack_surface(proxy, process, "surface_ack", 3, "desktop")
+    assert targets == ["desktop"] and proxy.isVisible() and proxy.scene_image().isNull()
+    assert proxy.set_presentation_target("scene")
+    ack_surface(proxy, process, "surface_ack", 4, "scene", sequence=14)
+    assert proxy.presentation_pending and proxy.scene_image().isNull()
+    process.scene_frame = SceneFrame(4, 14, 1, 1, bytes((1, 2, 3, 4)))
+    proxy._poll()
+    assert targets == ["desktop", "scene"] and not seen["failed"] and not process.stopped
+    assert seen["activated"] == [True] and proxy.scene_image().pixelColor(0, 0).alpha() == 4
+    proxy.close()
+    assert proxy.scene_image().isNull() and len(updates) == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="uses the Windows scene notification")
+def test_scene_publication_wakes_qt_with_control_timer_stopped(proxy_fixture):
+    proxy, process, _, _ = proxy_fixture()
+    frames = SceneFrameBuffer(multiprocessing.get_context("spawn"), proxy.model_session)
+    process.scene_frame_source = lambda: frames
+    process.read_scene_frame = frames.read
+    ready(proxy, process)
+    assert proxy.activate(target="scene")
+    first = frames.publish(1, 1, bytes((20, 30, 40, 255)))
+    ack_surface(proxy, process, "activated", 2, "scene", sequence=first)
+    proxy.timer.stop()
+    assert proxy._notified_frames is frames
+
+    loop = QEventLoop()
+    timeout = QTimer()
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(loop.quit)
+    proxy.scene_frame_changed.connect(loop.quit)
+    frames.publish(1, 1, bytes((50, 60, 70, 255)))
+    timeout.start(1000)
+    loop.exec()
+    assert timeout.isActive()
+    timeout.stop()
+    assert proxy.scene_image().pixelColor(0, 0).getRgb() == (50, 60, 70, 255)
+
+    proxy.set_scene_streaming(False)
+    assert proxy._notified_frames is None
+    proxy.set_scene_streaming(True)
+    assert proxy._notified_frames is frames
+    proxy.close()
+    assert proxy._notified_frames is None
+
+
+def test_scene_activation_timeout_retires_without_publishing_stale_image(proxy_fixture, monkeypatch):
+    from amika.ui import avatar_proxy
+
+    proxy, process, _, seen = proxy_fixture()
+    ready(proxy, process)
+    assert proxy.activate(target="scene")
+    ack_surface(proxy, process, "activated", 2, "scene", sequence=1)
+    deadline = proxy._surface_request.frame_deadline
+    monkeypatch.setattr(avatar_proxy.time, "monotonic", lambda: deadline + .01)
+    proxy._poll()
+    assert seen["failed"] == ["renderer_protocol"] and seen["activated"] == []
+    assert process.cancelled and proxy.scene_image().isNull()
 
 
 def test_tray_presentation_requires_ack_and_keeps_the_active_renderer(proxy_fixture):
@@ -311,6 +429,49 @@ def test_already_stopped_child_admits_queued_closed_evidence_before_release(
     assert not seen["failed"]
 
 
+def test_child_stopping_after_event_drain_keeps_its_final_close_proof(proxy_fixture, monkeypatch):
+    proxy, process, lease, seen = proxy_fixture()
+    ready(proxy, process)
+    assert proxy.activate()
+    process.emit(activated(process.commands[-1]["id"], 2))
+    evidence_at_release = []
+    proxy.lease_released.connect(lambda _: evidence_at_release.append(
+        (dict(proxy.shutdown_flags), proxy.resource_cleanup_error)))
+    drain = process.poll
+
+    def finish_after_drain():
+        events = drain()
+        if not process.stopped:
+            process.emit(RendererEvent("closed", closed_flags()))
+            process.stopped = True
+        return events
+
+    monkeypatch.setattr(process, "poll", finish_after_drain)
+    proxy._poll()
+    assert evidence_at_release == [(closed_flags(), None)]
+    assert seen["released"] == [lease] and seen["closed"] == [True]
+    assert not seen["activated"] and not seen["failed"]
+
+
+def test_reentrant_close_during_failure_drains_late_proof_before_release(proxy_fixture):
+    proxy, process, lease, seen = proxy_fixture()
+    evidence_at_release = []
+    proxy.lease_released.connect(lambda _: evidence_at_release.append(
+        (dict(proxy.shutdown_flags), proxy.resource_cleanup_error)))
+
+    def close_on_failure(_):
+        process.emit(RendererEvent("closed", closed_flags()))
+        process.stopped = True
+        proxy.close()
+
+    proxy.failed.connect(close_on_failure)
+    process.emit(RendererEvent("failed", {"code": "context_lost"}))
+    proxy._poll()
+    assert evidence_at_release == [(closed_flags(), None)]
+    assert seen["failed"] == ["context_lost"] and seen["released"] == [lease]
+    assert seen["closed"] == [True]
+
+
 def test_shutdown_retry_preserves_lease_until_process_handles_close(proxy_fixture):
     proxy, process, lease, seen = proxy_fixture()
     process.close_allowed = False
@@ -376,10 +537,15 @@ def native_proxy(create):
     return proxy, process, lease, seen
 
 
-def begin_event(*, sequence=1, session=7):
+def playback_clock():
     clock = PlaybackClock()
     token = clock.begin("t", "s", "a", sample_rate=1000, voice_frames=1000,
         pause_before_ms=200, pause_after_ms=200)
+    return clock, token
+
+
+def begin_event(*, sequence=1, session=7):
+    clock, token = playback_clock()
     event = playback_event("begin", clock, token, model_session=session, sequence=sequence,
         cue={"emotion": "senang", "rhythm": {"step": .02, "envelope": [.8] * 50,
             "events": []}})
@@ -420,8 +586,15 @@ def test_native_ready_requires_exact_owned_model_session(proxy_fixture, generati
     assert process.cancelled
 
 
-def test_native_playback_delivery_owns_nested_data_and_matching_ack(proxy_fixture):
-    proxy, process, _, seen = native_proxy(proxy_fixture)
+@pytest.mark.parametrize("mode", ["legacy", "software", "native-core"])
+def test_playback_delivery_owns_nested_data_and_matching_ack(proxy_fixture, mode):
+    if mode == "native-core":
+        proxy, process, _, seen = native_proxy(proxy_fixture)
+    else:
+        from amika.avatar.renderer_selection import compatibility_selection
+
+        proxy, process, _, seen = proxy_fixture(renderer_selection=compatibility_selection(mode), model_session=7)
+        ready(proxy, process)
     value = begin_event()
     assert proxy.send_playback_event(value)
     command = deepcopy(process.commands[-1])
@@ -433,6 +606,49 @@ def test_native_playback_delivery_owns_nested_data_and_matching_ack(proxy_fixtur
     proxy._poll()
     assert seen["playback"] == [1] and not seen["failed"]
     assert not proxy._playback_commands and not process.cancelled
+
+
+def test_playback_backlog_keeps_latest_position_until_matching_ack(proxy_fixture):
+    proxy, process, _, seen = native_proxy(proxy_fixture)
+    clock, token = playback_clock()
+    assert proxy.send_playback_event(begin_event())
+    for sequence in range(2, 44):
+        assert clock.advance(token, sequence * 10)
+        latest = event_to_wire(playback_event("position", clock, token, model_session=7, sequence=sequence))
+        assert proxy.send_playback_event(latest)
+    latest["clock"]["processed_frames"] = 999
+    begin, in_flight = process.commands
+    assert [item["event"]["sequence"] for item in process.commands] == [1, 2]
+    process.emit(RendererEvent("playback_ack", {"id": begin["id"], "sequence": 1, "accepted": True}))
+    proxy._poll()
+    assert seen["playback"] == [1] and len(process.commands) == 2
+    process.emit(RendererEvent("playback_ack", {"id": in_flight["id"], "sequence": 2, "accepted": True}))
+    proxy._poll()
+    assert seen["playback"] == [1, 2]
+    sent = process.commands[-1]["event"]
+    assert sent["sequence"] == 43 and sent["clock"]["processed_frames"] == 430
+    proxy._poll()
+    assert len(process.commands) == 3 and not seen["failed"] and not process.cancelled
+
+
+@pytest.mark.parametrize("operation", ["finish", "cancel"])
+def test_playback_control_supersedes_deferred_position_without_waiting(proxy_fixture, operation):
+    proxy, process, _, seen = native_proxy(proxy_fixture)
+    clock, token = playback_clock()
+    assert proxy.send_playback_event(begin_event())
+    for sequence in (2, 3):
+        assert clock.advance(token, sequence * 150)
+        assert proxy.send_playback_event(playback_event("position", clock, token, model_session=7, sequence=sequence))
+    result = clock.invalidate("cancelled") if operation == "finish" else None
+    assert proxy.send_playback_event(playback_event(operation, clock, token, model_session=7, sequence=4, result=result))
+    assert [item["event"]["operation"] for item in process.commands] == ["begin", "position", operation]
+    assert process.commands[-1]["event"]["clock"]["processed_frames"] == 450
+    for command in process.commands:
+        process.emit(RendererEvent("playback_ack", {"id": command["id"],
+            "sequence": command["event"]["sequence"], "accepted": True}))
+        proxy._poll()
+    assert seen["playback"] == [1, 2, 4]
+    assert len(process.commands) == 3 and not seen["failed"] and not process.cancelled
 
 
 @pytest.mark.parametrize("accepted,sequence", [(False, 1), (True, 2), (True, True)])
@@ -484,11 +700,7 @@ def test_failed_active_playback_enqueue_retires_child_without_releasing_lease(
     assert not seen["released"] and proxy._lease is lease
 
 
-def test_closing_or_legacy_proxy_does_not_forward_playback(proxy_fixture):
-    legacy, process, _, seen = proxy_fixture()
-    ready(legacy, process)
-    assert not legacy.send_playback_event(begin_event(session=1))
-    assert not process.commands and not seen["failed"]
+def test_closing_proxy_does_not_forward_playback(proxy_fixture):
     proxy, process, _, seen = native_proxy(proxy_fixture)
     proxy.close()
     assert not proxy.send_playback_event({"model_session": 7})
