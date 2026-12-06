@@ -14,7 +14,7 @@ def rig(monkeypatch, *, status='current'):
                              session_id='capture-a', generation=1)
     entry = {'source': 'screen', 'status': status, 'description': 'private screen snapshot',
              'captured_at_ms': clock.ms, 'selection_id': 'selection-a'}
-    session = SimpleNamespace(closed=False, halted=False, presence=SimpleNamespace(active=True),
+    session = SimpleNamespace(closed=False, halted=False, continuous_vision=True, presence=SimpleNamespace(active=True),
                                sources={'screen': source}, clock=lambda: clock.ms,
                                visual_snapshot=lambda: freeze({'requested': False, 'sources': [entry]}))
     return clock, session, source, entry
@@ -30,14 +30,19 @@ def test_unchanged_reverification_never_extends_original_lease(monkeypatch):
     assert 'private screen snapshot' not in repr(lease)
 
 
-def test_lease_fences_capture_epoch_and_last_monitor(monkeypatch):
+def test_lease_survives_monitor_close_until_source_or_analysis_changes(monkeypatch):
     _, session, source, _ = rig(monkeypatch)
     lease = context_lease.capture_context(session)
+    assert lease is not None
+    session.presence.active = False
+    assert context_lease.context_current(lease)
     source.generation = 2
     assert not context_lease.context_current(lease)
-    source.generation = 1
-    session.presence.active = False
+    lease = context_lease.capture_context(session)
+    assert lease is not None
+    session.continuous_vision = False
     assert not context_lease.context_current(lease)
+    assert context_lease.capture_context(session) is None
 
 
 def test_recent_can_be_accepted_observation_or_newer_recent_result(monkeypatch):

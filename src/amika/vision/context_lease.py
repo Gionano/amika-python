@@ -14,7 +14,7 @@ class ContextLease:
 
 
 def capture_context(session):
-    if session is None or session.closed or session.halted or not session.presence.active:
+    if session is None or session.closed or session.halted or not session.continuous_vision:
         return None
     context = session.visual_snapshot()
     if not context or not context['sources']:
