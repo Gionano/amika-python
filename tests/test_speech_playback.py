@@ -8,7 +8,8 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from amika.audio.clock import PlaybackResult
-from amika.audio.wasapi import RenderSnapshot
+from amika.audio.progressive_pcm import ProgressivePcmFeed
+from amika.audio.wasapi import ProgressiveRenderSnapshot, RenderSnapshot
 from amika.audio.wasapi_player import WasapiPcmPlayer
 from amika.audio.wasapi_worker import PlaybackOutcome
 from amika.conversation.speech import SpeechPacket
@@ -28,6 +29,35 @@ def packet(turn='turn', request=1, *, before=100, after=200):
             'rhythm': {'step': .02, 'envelope': [.5] * 5, 'events': []}})
 
 
+def stream_packet():
+    feed = ProgressivePcmFeed(sample_rate=44100, channels=1)
+    feed.append(b'\x00\x20' * 4410)
+    finite = packet()
+    cue = {key: value for key, value in finite.cue.items() if key != 'rhythm'}
+    return replace(finite, pcm=b'', sample_rate=feed.sample_rate, cue=cue, feed=feed)
+
+
+class StreamWorker:
+    def __init__(self, feed, before_frames, after_frames):
+        self.feed = feed
+        self.before_frames, self.after_frames = before_frames, after_frames
+        self.latest = self.result = None
+        self.cancelled = self.stopped = False
+
+    def consumed(self, frames, *, drained=False):
+        voice_frames, sealed, _ = self.feed.state()
+        total = self.before_frames + voice_frames + (self.after_frames if sealed else 0)
+        self.latest = ProgressiveRenderSnapshot(
+            frames, total, 0, frames * 2, self.feed.sample_rate * 2, total - frames, drained)
+
+    def cancel(self):
+        self.cancelled = True
+
+    def close(self, timeout=2):
+        self.cancelled = self.stopped = True
+        return True
+
+
 def admitted(value):
     async def prepare():
         command = chat_command(value.turn_id, value.generation,
@@ -43,7 +73,7 @@ def admitted(value):
 @pytest.fixture
 def context():
     app = QApplication.instance() or QApplication(['speech-playback-tests'])
-    player = WasapiPcmPlayer(worker_factory=Worker)
+    player = WasapiPcmPlayer(worker_factory=Worker, stream_worker_factory=StreamWorker)
     proxy = Proxy()
     relay = AvatarPlaybackRelay(player, proxy)
     owner = SpeechPlayback(player=player, relay=relay)
@@ -55,6 +85,89 @@ def context():
     relay.deleteLater()
     player.deleteLater()
     app.processEvents()
+
+
+def test_stream_starts_before_eof_and_receipt_waits_for_the_full_device_drain(context):
+    owner, player, _ = context
+    value = stream_packet()
+    mailbox = admitted(value)
+    assert owner.submit(value, mailbox)
+    worker, token = player.worker, owner.token
+    assert worker.feed is value.feed
+    assert (worker.before_frames, worker.after_frames) == (4410, 8820)
+
+    worker.consumed(worker.before_frames + 441)
+    player._poll()
+    assert player.clock.voice_position_seconds == pytest.approx(.01)
+    assert value.feed.state() == (4410, False, False)
+    assert mailbox._audio_result is None
+
+    value.feed.append(b'\x00\x10' * 2205)
+    value.feed.seal()
+    voice_frames = 6615
+    worker.consumed(worker.before_frames + voice_frames)
+    player._poll()
+    assert mailbox._audio_result is None
+    total = worker.before_frames + voice_frames + worker.after_frames
+    worker.consumed(total, drained=True)
+    player._poll()
+    assert mailbox._audio_result is None
+    worker.result = PlaybackOutcome(True, 'played', worker.latest)
+    worker.stopped = True
+    player._poll()
+
+    assert owner.settled and mailbox._audio_result == (True, 'played')
+    receipt = mailbox.playback_receipt(value)
+    assert receipt['playbackIdentity'] == token
+    assert receipt['evidence']['voice_frames'] == voice_frames
+    assert receipt['evidence']['processed_frames'] == total
+    assert receipt['evidence']['drained'] is True
+
+
+@pytest.mark.parametrize('feed_status', ['open', 'cancelled', 'longer_than_clock'])
+def test_stream_rejects_apparent_device_success_without_matching_completed_feed(context, feed_status):
+    owner, player, _ = context
+    value = stream_packet()
+    mailbox = admitted(value)
+    assert owner.submit(value, mailbox)
+    worker, token = player.worker, owner.token
+    # Supply every device-side success flag while withholding the matching producer evidence.
+    if feed_status == 'cancelled':
+        value.feed.cancel()
+    elif feed_status == 'longer_than_clock':
+        value.feed.append(bytes(882))
+        value.feed.seal()
+    assert player.clock.generation_ended(token)
+    total = player.clock.total_frames
+    player.clock.advance(token, total, drained=True)
+    claimed = player.clock.acknowledge(token)
+    assert claimed is not None and claimed.played
+    evidence = ProgressiveRenderSnapshot(total, total, 0, total * 2, value.sample_rate * 2, 0, True)
+    worker.result = PlaybackOutcome(True, 'played', evidence)
+    worker.stopped = True
+    player.worker = None
+    player.finished.emit(claimed)
+
+    assert owner.settled and mailbox._audio_result == (False, 'device_drain_unverified')
+    assert mailbox.playback_receipt(value) is None
+
+
+def test_mute_fences_a_live_feed_and_late_worker_success(context):
+    owner, player, _ = context
+    value = stream_packet()
+    mailbox = admitted(value)
+    assert owner.submit(value, mailbox)
+    worker, token = player.worker, owner.token
+    worker.consumed(worker.before_frames + 441)
+    player._poll()
+    mailbox.mute_voice()
+    owner.cancel('muted', muted=True)
+    assert worker.cancelled and not owner.settled
+    assert mailbox._audio_result == (False, 'muted')
+    worker.close()
+    player.finished.emit(PlaybackResult(token, True, 'played'))
+    owner.poll()
+    assert owner.settled and mailbox.playback_receipt(value) is None
 
 
 def test_voice_and_final_pause_require_consumed_pcm_drain_and_stopped_worker(context):

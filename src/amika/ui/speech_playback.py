@@ -61,9 +61,12 @@ class SpeechPlayback(QObject):
         self._starting = True
         self._early = None
         try:
-            token = self.player.play(packet.pcm, packet.sample_rate, packet.channels,
-                turn_id=packet.turn_id, speech_id=packet.speech_id, segment_id=packet.segment_id,
+            options = dict(turn_id=packet.turn_id, speech_id=packet.speech_id, segment_id=packet.segment_id,
                 pause_before_ms=packet.pause_before_ms, pause_after_ms=packet.pause_after_ms)
+            if packet.feed is None:
+                token = self.player.play(packet.pcm, packet.sample_rate, packet.channels, **options)
+            else:
+                token = self.player.play_stream(packet.feed, **options)
             if token != self.token:
                 raise ValueError('Playback identity changed')
             self._worker = self.player.worker
@@ -78,7 +81,10 @@ class SpeechPlayback(QObject):
             self._finished(result)
         elif self.player.clock.current(self.token):
             try:
-                self.relay.begin(self.token, packet.cue)
+                if packet.feed is None:
+                    self.relay.begin(self.token, packet.cue)
+                else:
+                    self.relay.begin(self.token, packet.cue, feed=packet.feed)
             except (ValueError, RuntimeError):
                 # Animation rejection cannot fabricate or invalidate device evidence.
                 pass
@@ -90,7 +96,13 @@ class SpeechPlayback(QObject):
         packet, token = self.packet, self.token
         try:
             snapshot = clock_snapshot(self.player.clock, token)
-            shape = (packet.sample_rate, len(packet.pcm) // (2 * packet.channels),
+            if packet.feed is None:
+                final_frames = packet.voice_frames
+            else:
+                final_frames, sealed, cancelled = packet.feed.state()
+                if not sealed or cancelled:
+                    return False
+            shape = (packet.sample_rate, final_frames,
                 pause_frames(packet.pause_before_ms, packet.sample_rate),
                 pause_frames(packet.pause_after_ms, packet.sample_rate))
             return (result.reason == 'played' and snapshot.shape == shape and not snapshot.owned
