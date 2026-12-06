@@ -2,29 +2,33 @@
 
 from copy import deepcopy
 import os
+from pathlib import Path
 import time
 
 from PySide6.QtCore import QEvent, QTimer, Signal, Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout,
-                              QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout,
-                              QWidget, QWizard, QWizardPage)
+                              QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+                              QScrollArea, QVBoxLayout, QWidget, QWizard, QWizardPage)
 
 from amika.audio.wasapi_player import WasapiPcmPlayer
-from amika.avatar.renderer_selection import renderer_selection as admit_renderer
+from amika.avatar.renderer_selection import compatibility_selection, renderer_selection as admit_renderer
 from amika.conversation.proactive import ProactiveConversation
+from amika.settings.forms import resume_steps
 from amika.settings.service import SettingsService
 from amika.settings.schema import SettingsError, endpoint, empty_settings
-from amika.setup.progress import SetupProgress
+from amika.setup.progress import REQUIRED_SETUP_STEPS, SetupProgress
 from amika.ui.avatar_playback import AvatarPlaybackRelay
 from amika.ui.settings_window import (SettingsWindow, safe_settings_error, settings_runtime,
                                       provider_test_text, TEST_SLOTS)
+from amika.ui.theme import APP_STYLESHEET
 
 LABELS = {
     "id": {"title": "Penyiapan Amika — prototipe", "language": "Bahasa", "avatar": "Avatar",
            "chat": "Penyedia obrolan", "choose": "Pilih model Witch…", "save": "Simpan penyiapan",
            "inspect": "Uji avatar", "note": "Prototipe ini menyimpan bahasa, avatar, dan penyedia obrolan. Suara, penglihatan, Memori, dan Foto / PAP masih dalam migrasi.",
            "key": "Kunci API (kosongkan untuk mempertahankan)", "model": "Model obrolan", "url": "Alamat penyedia",
-           "renderer": "Perender avatar", "legacy": "Perender kompatibilitas", "native": "Native Core",
+           "renderer": "Perender avatar", "legacy": "Otomatis (GPU atau CPU)", "native": "Native Core",
+           "software": "CPU (perangkat lunak)",
            "dll": "Core DLL", "hash": "SHA256 Core yang ditinjau", "shaders": "Folder shader resmi",
            "bank": "Folder bank animasi (opsional)", "profile": "Profil avatar",
            "witch": "Witch", "body": "Tampilan tubuh", "full": "Penuh", "half": "Setengah",
@@ -36,7 +40,8 @@ LABELS = {
            "chat": "Chat provider", "choose": "Choose Witch model…", "save": "Save setup",
            "inspect": "Test avatar", "note": "This prototype saves language, avatar, and chat provider settings. Voice, vision, Memory, and Photo / PAP are still being migrated.",
            "key": "API key (leave empty to keep)", "model": "Chat model", "url": "Provider address",
-           "renderer": "Avatar renderer", "legacy": "Compatibility renderer", "native": "Native Core",
+           "renderer": "Avatar renderer", "legacy": "Automatic (GPU or CPU)", "native": "Native Core",
+           "software": "CPU (software)",
            "dll": "Core DLL", "hash": "Reviewed Core SHA256", "shaders": "Official shader folder",
            "bank": "Animation bank folder (optional)", "profile": "Avatar profile",
            "witch": "Witch", "body": "Body framing", "full": "Full", "half": "Half",
@@ -57,8 +62,8 @@ START_ERRORS = {
                'Witch gagal dimulai. Periksa avatar tersimpan, lalu coba lagi.'),
     'CHAT': ('Chat could not start. Retry when the previous chat is closed.',
              'Chat gagal dimulai. Coba lagi setelah chat sebelumnya ditutup.'),
-    'RECEIPT': ('Amika opened but its setup checkpoint could not be saved. Retry.',
-                'Amika terbuka, tetapi tahap penyiapan belum tersimpan. Coba lagi.'),
+    'RECEIPT': ('The startup checkpoint could not be saved. Retry Start Amika.',
+                'Tahap penyiapan belum tersimpan. Coba mulai Amika lagi.'),
     'FAILED': ('Amika could not start. Check the saved settings and retry.',
                'Amika gagal dimulai. Periksa pengaturan tersimpan, lalu coba lagi.'),
 }
@@ -89,6 +94,7 @@ class _Page(QWizardPage):
 
 class SetupWindow(QWizard):
     provider_test_finished = Signal(int, object)
+    launch_window_ready = Signal(object)
 
     def __init__(self, paths, *, renderer_selection=None,
                  preferences_factory=None, filetask_factory=None, avatar_runtime_factory=None,
@@ -115,6 +121,8 @@ class SetupWindow(QWizard):
         self._settings_ready = False
         self._settings_applying = False
         self._settings_save_done = {}
+        self._launch_pending = False
+        self._launch_resuming = False
         self._start_request = None
         self._start_retry = False
         self._step_revisions = dict.fromkeys(('language', 'chat'), 0)
@@ -137,7 +145,14 @@ class SetupWindow(QWizard):
         self.language = self.state["language"]
         self.labels = LABELS[self.language]
         self.setWindowTitle(self.labels["title"])
-        self.setMinimumSize(620, 470)
+        self.setWizardStyle(QWizard.WizardStyle.ModernStyle)
+        self.setMinimumSize(900, 620)
+        self.resize(980, 680)
+        self.setStyleSheet(APP_STYLESHEET)
+        for wizard_btn in (QWizard.WizardButton.NextButton, QWizard.WizardButton.FinishButton):
+            btn = self.button(wizard_btn)
+            if btn is not None:
+                btn.setProperty("variant", "primary")
         self.avatar_window = None
         self.chat_window = None
         self._chat_owners = []
@@ -179,24 +194,40 @@ class SetupWindow(QWizard):
         language_page = _Page(self.labels["language"], self._save_language)
         self._language_page = language_page
         layout = QVBoxLayout(language_page)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
+        lang_card = QFrame()
+        lang_card.setObjectName("setupCard")
+        lang_card_layout = QVBoxLayout(lang_card)
+        lang_card_layout.setContentsMargins(18, 18, 18, 18)
+        lang_card_layout.setSpacing(12)
         note = QLabel(self.labels["note"])
         note.setWordWrap(True)
+        note.setProperty("role", "hint")
         self._language_note = note
-        layout.addWidget(note)
+        lang_card_layout.addWidget(note)
         self.language_choice = QComboBox()
         self.language_choice.addItem("Bahasa Indonesia", "id")
         self.language_choice.addItem("English", "en")
         self.language_choice.setCurrentIndex(0 if self.language == "id" else 1)
-        layout.addWidget(self.language_choice)
+        lang_card_layout.addWidget(self.language_choice)
+        layout.addWidget(lang_card)
         layout.addStretch()
         self.addPage(language_page)
 
         avatar_page = _Page(self.labels["avatar"], self._save_avatar)
         avatar_layout = QVBoxLayout(avatar_page)
+        avatar_layout.setContentsMargins(16, 12, 16, 12)
+        avatar_layout.setSpacing(10)
         avatar_scroll = QScrollArea()
+        avatar_scroll.setFrameShape(QFrame.Shape.NoFrame)
         avatar_scroll.setWidgetResizable(True)
         avatar_fields = QWidget()
         form = QFormLayout(avatar_fields)
+        form.setContentsMargins(4, 4, 12, 4)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(10)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         avatar_scroll.setWidget(avatar_fields)
         avatar_layout.addWidget(avatar_scroll)
         self.avatar_path = QLineEdit(self.state["avatarPath"])
@@ -205,21 +236,35 @@ class SetupWindow(QWizard):
         choose = QPushButton(self.labels["choose"])
         self._avatar_choose_button = choose
         choose.clicked.connect(self._choose_avatar)
-        form.addRow(choose)
+        form.addRow("", choose)
         self.avatar_source = QLineEdit()
         self.avatar_source.setReadOnly(True)
         self.avatar_candidates = QComboBox()
         self.avatar_folder_button = QPushButton('Import folder…')
         self.avatar_zip_button = QPushButton('Import ZIP…')
         self.avatar_import_button = QPushButton('Import selected model')
+        self.avatar_import_button.setProperty("variant", "primary")
         self.avatar_reload_button = QPushButton('Reload saved avatar')
         self.avatar_recover_button = QPushButton('Retry avatar recovery')
         self.avatar_import_note = QLabel('Import checks assets. Test avatar rendering separately.')
         self.avatar_import_note.setWordWrap(True)
-        for widget in (self.avatar_source, self.avatar_folder_button, self.avatar_zip_button,
-                       self.avatar_candidates, self.avatar_import_button, self.avatar_reload_button,
-                       self.avatar_recover_button, self.avatar_import_note):
-            form.addRow(widget)
+        self.avatar_import_note.setProperty("role", "hint")
+        form.addRow(self.avatar_source)
+        import_row = QHBoxLayout()
+        import_row.setSpacing(8)
+        import_row.addWidget(self.avatar_folder_button)
+        import_row.addWidget(self.avatar_zip_button)
+        import_row.addWidget(self.avatar_import_button)
+        import_row.addStretch()
+        form.addRow(import_row)
+        form.addRow(self.avatar_candidates)
+        recovery_row = QHBoxLayout()
+        recovery_row.setSpacing(8)
+        recovery_row.addWidget(self.avatar_reload_button)
+        recovery_row.addWidget(self.avatar_recover_button)
+        recovery_row.addStretch()
+        form.addRow(recovery_row)
+        form.addRow(self.avatar_import_note)
         self.avatar_folder_button.clicked.connect(lambda: self._choose_avatar_import('folder'))
         self.avatar_zip_button.clicked.connect(lambda: self._choose_avatar_import('zip'))
         self.avatar_import_button.clicked.connect(self._import_avatar_candidate)
@@ -231,7 +276,17 @@ class SetupWindow(QWizard):
         self._avatar_page_id = self.addPage(avatar_page)
 
         chat_page = _Page(self.labels["chat"], self._save_chat)
-        form = QFormLayout(chat_page)
+        chat_outer = QVBoxLayout(chat_page)
+        chat_outer.setContentsMargins(20, 16, 20, 16)
+        chat_outer.setSpacing(12)
+        chat_card = QFrame()
+        chat_card.setObjectName("setupCard")
+        form = QFormLayout(chat_card)
+        form.setContentsMargins(18, 18, 18, 18)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(8)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self._chat_page = chat_page
         self._chat_form = form
         profile = {}
@@ -251,8 +306,9 @@ class SetupWindow(QWizard):
         self.chat_profile_id = QLineEdit('setup-chat')
         self.delete_chat_key = QCheckBox('Delete saved credential')
         form.addRow('Profile ID', self.chat_profile_id)
-        form.addRow(self.delete_chat_key)
+        form.addRow("", self.delete_chat_key)
         self.test_button = QPushButton("Uji koneksi" if self.language == "id" else "Test connection")
+        self.test_button.setProperty("variant", "primary")
         self.test_status = QLabel("")
         self.test_status.setWordWrap(True)
         self.test_button.clicked.connect(self._test_provider)
@@ -262,8 +318,13 @@ class SetupWindow(QWizard):
         self.adapter.currentIndexChanged.connect(self._invalidate_provider_test)
         self.chat_profile_id.textChanged.connect(self._invalidate_provider_test)
         self.delete_chat_key.toggled.connect(self._invalidate_provider_test)
-        form.addRow(self.test_button)
-        form.addRow(self.test_status)
+        test_row = QHBoxLayout()
+        test_row.setSpacing(10)
+        test_row.addWidget(self.test_button)
+        test_row.addWidget(self.test_status, 1)
+        form.addRow("", test_row)
+        chat_outer.addWidget(chat_card)
+        chat_outer.addStretch()
         self._chat_page_id = self.addPage(chat_page)
 
         from .settings_forms import SettingsForms
@@ -276,28 +337,52 @@ class SetupWindow(QWizard):
             optional = _Page(step, lambda current=step: self._save_optional(current))
             self._optional_page_ids[step] = self.addPage(optional)
             optional_layout = QVBoxLayout(optional)
+            optional_layout.setContentsMargins(16, 12, 16, 12)
+            optional_layout.setSpacing(10)
             scroll = QScrollArea()
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
             scroll.setWidgetResizable(True)
             scroll.setWidget(self.optional_forms.form(step))
-            optional_layout.addWidget(scroll)
-            if step in ('pap', 'memory'):
-                engines = QPushButton('Manage local engines…')
-                engines.clicked.connect(self.open_engines)
-                optional_layout.addWidget(engines)
-                self._engine_buttons.append(engines)
+            optional_layout.addWidget(scroll, 1)
+            action_bar = QFrame()
+            action_bar.setObjectName("actionBar")
+            bar_layout = QVBoxLayout(action_bar)
+            bar_layout.setContentsMargins(12, 10, 12, 10)
+            bar_layout.setSpacing(8)
             self.optional_forms.form(step).changed.connect(
                 lambda revision, current=step: self._optional_draft_changed(current))
             save = QPushButton('Save this form')
+            save.setProperty("variant", "primary")
             discard = QPushButton('Discard this draft')
+            discard.setProperty("variant", "subtle")
             reload = QPushButton('Reload this form')
             skip = QPushButton('Skip this feature')
+            skip.setProperty("variant", "subtle")
             test = QPushButton('Test selected provider')
             slots = QComboBox()
             for slot in TEST_SLOTS[step]:
                 slots.addItem(slot, slot)
-            for button in (save, discard, reload, skip, test):
-                optional_layout.addWidget(button)
-            optional_layout.addWidget(slots)
+            tools_row = QHBoxLayout()
+            tools_row.setSpacing(8)
+            tools_row.addWidget(slots)
+            tools_row.addWidget(test)
+            if step in ('pap', 'memory'):
+                engines = QPushButton('Manage local engines…')
+                engines.clicked.connect(self.open_engines)
+                tools_row.addWidget(engines)
+                self._engine_buttons.append(engines)
+            tools_row.addStretch()
+            if TEST_SLOTS[step] or step in ('pap', 'memory'):
+                bar_layout.addLayout(tools_row)
+            form_row = QHBoxLayout()
+            form_row.setSpacing(8)
+            form_row.addWidget(save)
+            form_row.addWidget(reload)
+            form_row.addWidget(discard)
+            form_row.addStretch()
+            form_row.addWidget(skip)
+            bar_layout.addLayout(form_row)
+            optional_layout.addWidget(action_bar)
             save.clicked.connect(lambda checked=False, current=step: self._save_optional(current, advance=False))
             discard.clicked.connect(lambda checked=False, current=step: self._discard_optional(current))
             reload.clicked.connect(lambda checked=False, current=step: self.reload_settings(current))
@@ -313,36 +398,75 @@ class SetupWindow(QWizard):
         summary = _Page('Amika', self._start_companion)
         summary.setTitle("Amika")
         layout = QVBoxLayout(summary)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(14)
+        summary_card = QFrame()
+        summary_card.setObjectName("setupCard")
+        summary_card_layout = QVBoxLayout(summary_card)
+        summary_card_layout.setContentsMargins(18, 18, 18, 18)
+        summary_card_layout.setSpacing(14)
         label = QLabel()
         label.setWordWrap(True)
+        label.setProperty("role", "hint")
         self._summary_label = label
-        layout.addWidget(label)
-        self.chat_button = QPushButton("Buka chat teks" if self.language == "id" else "Open text chat")
-        self.chat_button.clicked.connect(self._open_chat)
-        layout.addWidget(self.chat_button)
+        summary_card_layout.addWidget(label)
+        summary_actions = QHBoxLayout()
+        summary_actions.setSpacing(10)
+        self.chat_button = QPushButton()
+        self.chat_button.clicked.connect(self._open_chat_without_avatar)
+        summary_actions.addWidget(self.chat_button)
         self.settings_button = QPushButton('Settings')
         self.settings_button.clicked.connect(self._open_settings)
-        layout.addWidget(self.settings_button)
+        summary_actions.addWidget(self.settings_button)
         self.inspect_button = QPushButton(self.labels["inspect"])
         self.inspect_button.clicked.connect(self._test_avatar)
         self.inspect_button.setEnabled(not self._renderer_read_pending)
-        layout.addWidget(self.inspect_button)
+        summary_actions.addWidget(self.inspect_button)
+        summary_actions.addStretch()
+        summary_card_layout.addLayout(summary_actions)
         self.avatar_status = QLabel("")
         self.avatar_status.setWordWrap(True)
-        layout.addWidget(self.avatar_status)
+        summary_card_layout.addWidget(self.avatar_status)
+        layout.addWidget(summary_card)
         layout.addStretch()
         self._summary_page_id = self.addPage(summary)
+
         self.settings_status = QLabel('Loading saved settings…')
+        self.settings_status.setObjectName("settingsStatusLabel")
         self.settings_status.setTextFormat(Qt.TextFormat.PlainText)
         self.settings_status.setWordWrap(True)
-        self.settings_status.setMaximumWidth(230)
+        self.settings_status.setMaximumWidth(216)
         self._settings_side = side = QWidget(self)
+        side.setObjectName("setupSidebar")
+        side.setFixedWidth(244)
         side_layout = QVBoxLayout(side)
-        side_layout.addWidget(self.settings_status)
-        self.retry_settings_button = QPushButton('Retry cleanup')
-        self.retry_settings_button.clicked.connect(self._retry_settings_cleanup)
-        side_layout.addWidget(self.retry_settings_button)
+        side_layout.setContentsMargins(16, 20, 16, 16)
+        side_layout.setSpacing(4)
+        self._sidebar_brand = QLabel("Amika")
+        self._sidebar_brand.setObjectName("sidebarBrand")
+        self._sidebar_subtitle = QLabel("Penyiapan")
+        self._sidebar_subtitle.setObjectName("sidebarSubtitle")
+        side_layout.addWidget(self._sidebar_brand)
+        side_layout.addWidget(self._sidebar_subtitle)
+        self._step_labels = {}
+        for index, step in enumerate(self._setup_steps(), 1):
+            step_label = QLabel(f"{index}. {step}")
+            step_label.setProperty("stepItem", True)
+            step_label.setProperty("stepState", "pending")
+            side_layout.addWidget(step_label)
+            self._step_labels[step] = step_label
         side_layout.addStretch()
+        status_card = QFrame()
+        status_card.setObjectName("sidebarStatusCard")
+        status_layout = QVBoxLayout(status_card)
+        status_layout.setContentsMargins(10, 10, 10, 10)
+        status_layout.setSpacing(8)
+        status_layout.addWidget(self.settings_status)
+        self.retry_settings_button = QPushButton('Retry cleanup')
+        self.retry_settings_button.setProperty("variant", "subtle")
+        self.retry_settings_button.clicked.connect(self._retry_settings_cleanup)
+        status_layout.addWidget(self.retry_settings_button)
+        side_layout.addWidget(status_card)
         self.setSideWidget(side)
         self.finished.connect(self._close_avatar)
         self.currentIdChanged.connect(self._resume_navigation_changed)
@@ -379,6 +503,7 @@ class SetupWindow(QWizard):
         self.renderer_choice = QComboBox()
         self.renderer_choice.addItem(self.labels["legacy"], "legacy")
         self.renderer_choice.addItem(self.labels["native"], "native-core")
+        self.renderer_choice.addItem(self.labels["software"], "software")
         form.addRow(self.labels["renderer"], self.renderer_choice)
         self.core_dll = QLineEdit()
         self.core_sha256 = QLineEdit()
@@ -458,7 +583,8 @@ class SetupWindow(QWizard):
     def _apply_renderer(self, selection):
         self._applying_renderer = True
         try:
-            self.renderer_choice.setCurrentIndex(1 if selection["backend"] == "native-core" else 0)
+            mode = selection.get("graphics", selection["backend"])
+            self.renderer_choice.setCurrentIndex(self.renderer_choice.findData(mode))
             if selection["backend"] == "native-core":
                 self.core_dll.setText(selection["core_dll"])
                 self.core_sha256.setText(selection["core_sha256"])
@@ -472,8 +598,9 @@ class SetupWindow(QWizard):
             self._applying_renderer = False
 
     def _renderer_draft(self):
-        if self.renderer_choice.currentData() == "legacy":
-            return admit_renderer()
+        mode = self.renderer_choice.currentData()
+        if mode != "native-core":
+            return compatibility_selection(mode)
         bank_directory = self.bank_directory.text().strip() or None
         bank = None
         if (self._saved_renderer is not None and self._saved_renderer["backend"] == "native-core"
@@ -677,7 +804,9 @@ class SetupWindow(QWizard):
                   or request['import_revision'] == self._avatar_import_revision)):
                 if operation == 'discover':
                     candidates = value['candidates']
-                    if (value.get('source') != request['payload']['source'] or not isinstance(candidates, (list, tuple))
+                    source = value.get('source')
+                    if (type(source) is not str or Path(source) != Path(request['payload']['source'])
+                            or not isinstance(candidates, (list, tuple))
                             or not candidates or len(candidates) > 64 or any(not isinstance(item, str) for item in candidates)):
                         raise ValueError()
                     self.avatar_candidates.clear()
@@ -740,7 +869,8 @@ class SetupWindow(QWizard):
 
     def _start_resume_avatar_check(self):
         if (not self._resume_avatar_pending or self._closing or self._avatar_dirty
-                or not self._avatar_pair_ready or not self._settings_ready):
+                or not self._avatar_pair_ready or not self._settings_ready
+                or self._launch_pending and not self._launch_resuming):
             return
         try:
             request_id = self._submit_avatar_settings('validate', purpose='resume',
@@ -774,6 +904,48 @@ class SetupWindow(QWizard):
         if (self.test_future is not None and self.currentId() != self._provider_request['page']):
             self._fence_provider_test()
         self._settings_buttons()
+        self._update_step_sidebar()
+
+    def _update_step_sidebar(self):
+        if not hasattr(self, '_step_labels'):
+            return
+        english = self.language == 'en'
+        self._sidebar_subtitle.setText('Setup Wizard' if english else 'Penyiapan')
+        names = {
+            'language': ('Language', 'Bahasa'),
+            'avatar': ('Avatar', 'Avatar'),
+            'chat': ('Chat provider', 'Penyedia obrolan'),
+            'voice': ('Voice', 'Suara'),
+            'hearing': ('Hearing', 'Pendengaran'),
+            'vision': ('Vision', 'Penglihatan'),
+            'pap': ('Photos / PAP', 'Foto / PAP'),
+            'memory': ('Memory', 'Memori'),
+            'privacy': ('Privacy', 'Privasi'),
+            'start': ('Start Amika', 'Mulai Amika'),
+        }
+        page_steps = {0: 'language', self._avatar_page_id: 'avatar', self._chat_page_id: 'chat',
+                      self._summary_page_id: 'start'}
+        for step, pid in self._optional_page_ids.items():
+            page_steps[pid] = step
+        current_step = page_steps.get(self.currentId(), 'language')
+        completed = set(self.state.get('completedSteps') or ()) | set(getattr(self, '_resume_completed', ()))
+        for index, step in enumerate(self._setup_steps(), 1):
+            label = self._step_labels[step]
+            title = names[step][0 if english else 1]
+            if step == current_step:
+                state = 'active'
+                prefix = f"{index}. "
+            elif step in completed:
+                state = 'done'
+                prefix = "✓ "
+            else:
+                state = 'pending'
+                prefix = f"{index}. "
+            label.setText(f"{prefix}{title}")
+            if label.property("stepState") != state:
+                label.setProperty("stepState", state)
+                label.style().unpolish(label)
+                label.style().polish(label)
 
     def _invalidate_resume_avatar_check(self, *_):
         if self._avatar_applying:
@@ -804,7 +976,7 @@ class SetupWindow(QWizard):
             if english else 'Simpan setiap langkah untuk melanjutkan nanti. Fitur opsional dapat dilewati dan diatur di Pengaturan.')
         self._summary_label.setText('Start Amika opens Witch and chat with your saved settings.'
             if english else 'Mulai Amika membuka Witch dan chat dengan pengaturan tersimpan.')
-        self.chat_button.setText('Open text chat' if english else 'Buka chat teks')
+        self.chat_button.setText('Open chat without avatar' if english else 'Buka chat tanpa avatar')
         self.settings_button.setText('Settings' if english else 'Pengaturan')
         self.inspect_button.setText(self.labels['inspect'])
         self.test_button.setText('Test connection' if english else 'Uji koneksi')
@@ -828,7 +1000,7 @@ class SetupWindow(QWizard):
             label = self._renderer_form.labelForField(field)
             if label is not None:
                 label.setText(self.labels[key])
-        for choice, keys in ((self.renderer_choice, ('legacy', 'native')),
+        for choice, keys in ((self.renderer_choice, ('legacy', 'native', 'software')),
                              (self.avatar_profile, ('witch',)), (self.body_mode, ('full', 'half'))):
             for index, key in enumerate(keys):
                 choice.setItemText(index, self.labels[key])
@@ -866,6 +1038,7 @@ class SetupWindow(QWizard):
         self.setButtonText(QWizard.WizardButton.NextButton, 'Next' if english else 'Berikutnya')
         self.setButtonText(QWizard.WizardButton.BackButton, 'Back' if english else 'Kembali')
         self.setButtonText(QWizard.WizardButton.CancelButton, 'Close' if english else 'Tutup')
+        self._update_step_sidebar()
 
     def _settings_buttons(self):
         if not hasattr(self, '_optional_actions'):
@@ -906,6 +1079,8 @@ class SetupWindow(QWizard):
                                   'revision': self._step_revision(step), 'initial': initial,
                                   'advance': advance, 'page': self.currentId(),
                                   'navigation': self._resume_navigation_revision}
+        if operation == 'save' and step == 'privacy':
+            self._settings_pending['privacy_version'] = payload['expected_version'] + 1
         self._settings_buttons()
         return True
 
@@ -936,7 +1111,8 @@ class SetupWindow(QWizard):
             self.state['avatarPath'] = self._avatar_snapshot['avatar_path']
         self.draft_version = document['version']
         self._settings_ready = True
-        chat_refresh = self._apply_settings_to_chats(document)
+        chat_refresh = self._apply_settings_to_chats(document,
+            privacy_save=document['version'] == request.get('privacy_version'))
         step = request.get('step')
         current = self._step_revision(step) == request['revision']
         self._settings_applying = True
@@ -994,12 +1170,15 @@ class SetupWindow(QWizard):
                                         else 'Pengaturan tersimpan. Pembersihan chat yang terbuka perlu dicoba lagi.')
         self._start_avatar_settings_load()
 
-    def _apply_settings_to_chats(self, document):
+    def _apply_settings_to_chats(self, document, *, privacy_save=False):
         """Committed snapshots enter every chat's normal cancellation/cleanup gate."""
         clean = True
         for owner in tuple(self._chat_owners):
             try:
-                owner.apply_settings(deepcopy(document))
+                if privacy_save and hasattr(owner, 'apply_capture_permissions'):
+                    owner.apply_capture_permissions(deepcopy(document))
+                else:
+                    owner.apply_settings(deepcopy(document))
             except Exception:
                 # Keep the chat reachable; one failure cannot withhold privacy
                 # revocation from another owner sharing its vision session.
@@ -1052,6 +1231,7 @@ class SetupWindow(QWizard):
         self.avatar_settings_runtime.tick()
         self._start_avatar_settings_load()
         self._start_avatar_refresh()
+        self._advance_launch()
         self._start_resume_avatar_check()
 
     def _advance_settings(self, request):
@@ -1111,10 +1291,75 @@ class SetupWindow(QWizard):
             label = 'Start Amika' if english else 'Mulai Amika'
         self.setButtonText(QWizard.WizardButton.FinishButton, label)
 
+    def open_from_launcher(self):
+        """Choose the first visible surface after reading the saved setup."""
+        if self._closing or self._launch_pending or self.isVisible() or self.chat_window is not None:
+            return
+        self._launch_pending = True
+        self._advance_launch()
+
+    def _advance_launch(self):
+        if (not self._launch_pending or self._closing or self._start_request is not None
+                or self._settings_pending is not None):
+            return
+        if not self._settings_ready or self._renderer_read_failed:
+            self._show_setup_at_launch()
+            return
+        if self._launch_resuming:
+            if not any(request['purpose'] == 'resume' for request in self._avatar_requests.values()):
+                self._show_setup_at_launch()
+            return
+        if self.avatar_settings_runtime.busy:
+            return
+        if not self._avatar_pair_ready:
+            if self._avatar_initial_pending:
+                self._show_setup_at_launch()
+            return
+        remaining = resume_steps(self.document, self._avatar_snapshot['progress'])
+        if not self._explicit_renderer and REQUIRED_SETUP_STEPS.isdisjoint(remaining):
+            self._resume_avatar_pending = False
+            self.setStartId(self._summary_page_id)
+            self.restart()
+            self._start_companion()
+            if self._launch_pending and self._start_request is None:
+                self._fail_start('FAILED')
+            return
+        steps = self._setup_steps()
+        target = steps.index(remaining[0]) if remaining else self._summary_page_id
+        if self._explicit_renderer:
+            target = min(target, self._avatar_page_id)
+        self.setStartId(target)
+        if target > self._avatar_page_id and self._resume_avatar_pending:
+            self._resume_completed = set(steps).difference(remaining, {'avatar'})
+            self.setStartId(self._avatar_page_id)
+            self._launch_resuming = True
+            self._start_resume_avatar_check()
+            if not self._resume_avatar_pending:
+                return
+        self._show_setup_at_launch()
+
+    def _show_setup_at_launch(self):
+        self.show()
+        self._finish_launch(self)
+
+    def _finish_launch(self, window):
+        if self._launch_pending:
+            self._launch_pending = self._launch_resuming = False
+            self.launch_window_ready.emit(window)
+
     def _fail_start(self, code):
         if self._closing:
             return
-        self._start_request = None
+        start, self._start_request = self._start_request, None
+        if start is not None:
+            if self.chat_window is not None and not self.chat_window.isVisible():
+                self.chat_window.close()
+            if self._launch_pending and start['generation'] is not None:
+                self.avatar_session.loader.cancel()
+                close = getattr(self.avatar_session.window, 'close', None)
+                if self.avatar_session.presentation_target == 'scene' and close is not None:
+                    close()
+                    self.avatar_window = None
         self._start_retry = True
         self.avatar_status.setText(START_ERRORS[code][0 if self.language == 'en' else 1])
         self._set_start_button_text()
@@ -1122,6 +1367,8 @@ class SetupWindow(QWizard):
             self._avatar_refresh_pending = True
             self._submit_settings('load', None)
         self._settings_buttons()
+        if self._launch_pending:
+            self._show_setup_at_launch()
 
     def _start_companion(self):
         if (self.currentId() != self._summary_page_id or self._closing or self._start_request
@@ -1174,15 +1421,27 @@ class SetupWindow(QWizard):
             return
         if (self.avatar_session.generation != self._start_request['generation']
                 or self.avatar_session.window is None or self.chat_window is None
-                or self.chat_window._closing):
+                or self.chat_window._closing or self.avatar_session.presentation_target != 'scene'
+                or self.avatar_session.scene_image().isNull()):
             self._fail_start('FAILED')
             return
         self.state = progress
         self._start_request = None
         self.avatar_status.setText('Amika is ready.' if self.language == 'en' else 'Amika siap.')
-        self.chat_window.installEventFilter(self)
+        self._present_chat()
+
+    def _present_chat(self):
+        chat = self.chat_window
+        chat.installEventFilter(self)
+        if not chat.isVisible():
+            bounds = chat.frameGeometry()
+            bounds.moveCenter(chat.screen().availableGeometry().center())
+            chat.move(bounds.topLeft())
         self.hide()
-        self.chat_window.show()
+        chat.show()
+        chat.raise_()
+        chat.activateWindow()
+        self._finish_launch(chat)
 
     def eventFilter(self, watched, event):
         if (event.type() == QEvent.Type.Close and watched is self.chat_window
@@ -1333,6 +1592,9 @@ class SetupWindow(QWizard):
             owner.deleteLater()
         if self.settings_window is None or self.settings_window.closed:
             self.settings_window = self._settings_window_factory(self.paths, self, language=self.language)
+            if hasattr(self.settings_window, 'privacy_saved'):
+                self.settings_window.privacy_saved.connect(
+                    lambda document: self._settings_editor_saved(document, privacy_save=True))
             self.settings_window.saved.connect(self._settings_editor_saved)
             if hasattr(self.settings_window, 'avatar_saved'):
                 self.settings_window.avatar_saved.connect(self._avatar_editor_saved)
@@ -1342,19 +1604,26 @@ class SetupWindow(QWizard):
         self.settings_window.activateWindow()
         return True
 
-    def _settings_editor_saved(self, document):
+    def _settings_editor_saved(self, document, *, privacy_save=False):
         if self._closing:
             return
         if isinstance(document, dict) and type(document.get('version')) is int and document['version'] > self.draft_version:
             self._accept_settings({'document': document, 'progress': self.state}, {
                 'step': None, 'revision': 0, 'initial': False, 'operation': 'editor',
+                'privacy_version': document['version'] if privacy_save else None,
                 'advance': False, 'page': self.currentId(), 'navigation': self._resume_navigation_revision})
             # Dirty wizard drafts retain their captured version. A later Save
             # must conflict until the user explicitly reloads that form.
             self.settings_status.setText('Settings changed. Reload the affected wizard form before saving.'
                 if self.language == 'en' else 'Pengaturan berubah. Muat ulang formulir penyiapan sebelum menyimpan.')
 
-    def _open_chat(self):
+    def _open_chat_without_avatar(self):
+        if self._open_chat(show=False, with_avatar=False):
+            if self.avatar_session is not None:
+                self.avatar_session.close()
+            self._present_chat()
+
+    def _open_chat(self, *, show=True, with_avatar=True):
         from amika.ui.chat_window import ChatWindow
         if self._closing or not self._settings_ready:
             return
@@ -1383,15 +1652,16 @@ class SetupWindow(QWizard):
                 self.chat_window = ChatWindow(self.paths, self, language=self.language,
                     player=self.playback_player, relay=self.playback_relay,
                     conversation_policy=self.conversation_policy, settings_document=self.document,
-                    show_tray=True, avatar_session=lambda: self.avatar_session,
+                    show_tray=True, avatar_session=(lambda: self.avatar_session) if with_avatar else None,
                     windows_startup=self._windows_startup)
                 self._chat_owners.append(self.chat_window)
             except Exception:
-                self.avatar_status.setText("Text chat could not start. Close setup and retry.")
+                self.avatar_status.setText("Amika could not open. Close setup and retry." if self.language == 'en'
+                                           else "Amika gagal dibuka. Tutup penyiapan dan coba lagi.")
                 return
-        self.chat_window.show()
-        self.chat_window.raise_()
-        self.chat_window.activateWindow()
+        self.chat_window.scene_binding.bind()
+        if show:
+            self._present_chat()
         return True
 
     def _test_avatar(self):
@@ -1454,7 +1724,7 @@ class SetupWindow(QWizard):
             else:
                 self._avatar_test_pending = True
             self.avatar_status.setText('Loading avatar.' if self.language == 'en' else 'Memuat avatar.')
-            self.avatar_session.load(request['path'])
+            self.avatar_session.load(request['path'], presentation_target='scene' if starting else 'desktop')
         except (ValueError, RuntimeError, OSError):
             self._avatar_test_pending = False
             if starting:
@@ -1468,8 +1738,7 @@ class SetupWindow(QWizard):
         self.avatar_window = self.avatar_session.window
         self._avatar_test_pending = False
         proxy = self.avatar_window
-        if (callable(getattr(proxy, "send_playback_event", None))
-                and proxy.report().get("renderer_backend") == "native-core"):
+        if callable(getattr(proxy, "send_playback_event", None)):
             self.playback_relay.attach_avatar(proxy, model_session=generation)
             self._playback_proxy = proxy
         elif self._playback_proxy is not None:
@@ -1482,9 +1751,10 @@ class SetupWindow(QWizard):
                 and self._settings_pending is None):
             if not self._start_is_current():
                 self._fail_start('CONFLICT')
-            elif proxy is None:
+            elif (proxy is None or self.avatar_session.presentation_target != 'scene'
+                  or self.avatar_session.scene_image().isNull()):
                 self._fail_start('AVATAR')
-            elif not self._open_chat():
+            elif not self._open_chat(show=False):
                 self._fail_start('CHAT')
             elif not self._submit_settings('complete_start', start['payload']):
                 self._fail_start('RECEIPT')

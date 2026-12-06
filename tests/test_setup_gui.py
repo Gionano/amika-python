@@ -5,12 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QObject, Signal, QEvent
+from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QWizard
 
 from amika.core.paths import AppPaths
 from amika.avatar.file_worker import AvatarFileResult
 from amika.avatar.selection_store import read_avatar_settings
+from amika.settings.forms import resume_steps
 from amika.settings.schema import SettingsError
 from amika.settings.service import SettingsService
 from amika.setup.progress import STEP_NAMES, SetupProgress
@@ -91,7 +93,7 @@ def save_chat(window, app):
     return future.result()
 
 
-def admit_avatar_preview(window):
+def admit_avatar_validation(window):
     operation, payload, _ = window.avatar_runtime.calls[-1]
     assert operation == 'validate'
     window.avatar_runtime.complete(dict(model_path=payload['model_path'], renderer=payload['renderer'],
@@ -142,7 +144,7 @@ def test_setup_opens_one_lazy_chat_owner_and_shuts_it_down(window, qt_applicatio
     window._open_chat()
     assert window.chat_window is owner and window._chat_owners == [owner]
     assert owner.tray is tray
-    window.show()
+    assert owner.isVisible() and not window.isVisible()
     quit_requests = []
     monkeypatch.setattr(QApplication, 'quit', lambda: quit_requests.append(True))
     tray.exit_action.trigger()
@@ -163,6 +165,7 @@ def test_setup_tray_tracks_only_the_active_witch_renderer(window, qt_application
     tray = window.chat_window.tray
     actions = tray.avatar_actions
     assert not actions.visibility.isEnabled() and not actions.click_through.isEnabled()
+    assert not actions.show_desktop.isEnabled()
 
     class Overlay:
         presentation = (True, False)
@@ -178,7 +181,16 @@ def test_setup_tray_tracks_only_the_active_witch_renderer(window, qt_application
 
     active = Overlay()
     session = SimpleNamespace(window=active, closed=False, is_suspended=False,
+                              presentation_target='desktop', target_pending=False, scene_image=QImage,
                               close=lambda: None, shutdown=lambda timeout: True)
+    requests = []
+
+    def move_witch(target):
+        requests.append(target)
+        session.target_pending = True
+        return True
+
+    session.set_presentation_target = move_witch
     window.avatar_session = session
     tray.refresh()
     assert actions.visibility.isChecked() and actions.click_through.isEnabled()
@@ -197,6 +209,26 @@ def test_setup_tray_tracks_only_the_active_witch_renderer(window, qt_application
     assert active.presentation == (True, True) and active.edit_mode
     actions.edit.trigger()
     assert not active.edit_mode and actions.click_through.isChecked()
+
+    assert actions.show_desktop.isChecked() and actions.show_desktop.isEnabled()
+    actions.show_desktop.trigger()
+    assert requests == ['scene'] and not actions.show_desktop.isEnabled()
+    assert actions.show_desktop.isChecked()
+    session.target_pending = False
+    session.presentation_target = 'scene'
+    active.presentation = None
+    tray.refresh()
+    assert not actions.show_desktop.isChecked() and actions.show_desktop.isEnabled()
+    assert actions.visibility.isEnabled() and not actions.edit.isEnabled()
+    binding = window.chat_window.scene_binding
+    assert binding.avatar_visible
+    bindings['visibility']()
+    assert not binding.avatar_visible and active.presentation is None
+    actions.show_desktop.trigger()
+    assert requests == ['scene', 'desktop'] and session.window is active
+    session.target_pending = False
+    session.presentation_target = 'desktop'
+    active.presentation = (True, True)
 
     session.window = Overlay()
     tray.refresh()
@@ -293,7 +325,7 @@ def test_setup_tray_refreshes_and_updates_windows_startup_off_the_gui_thread(
 def test_setup_waits_for_retired_memory_before_creating_another_chat(window, qt_application):
     configure_chat(window)
     save_chat(window, qt_application)
-    window._open_chat()
+    window._open_chat(show=False)
     owner = window.chat_window
 
     class RetiringMemory:
@@ -307,13 +339,13 @@ def test_setup_waits_for_retired_memory_before_creating_another_chat(window, qt_
     memory = RetiringMemory()
     owner.memory._retiring.append(memory)
     owner.close()
-    window._open_chat()
+    window._open_chat(show=False)
     assert window.chat_window is owner and window._chat_owners == [owner]
     assert 'memory cleanup' in window.avatar_status.text()
     memory.stopped = True
     owner.memory.tick()
     assert owner.shutdown()
-    window._open_chat()
+    window._open_chat(show=False)
     assert window.chat_window is not owner
     assert window.shutdown_avatar_loading()
 
@@ -387,8 +419,11 @@ class _PendingAvatarSession(QObject):
         self.placement_path = placement_path
         self.renderer_choices = []
         self.loader = _PendingAvatarLoader()
-        self.window = object()
+        self.window = SimpleNamespace(presentation=None, presentation_pending=False, edit_mode=False)
         self.loads = []
+        self.presentation_target = 'desktop'
+        self.scene_frame = QImage(2, 2, QImage.Format.Format_RGBA8888)
+        self.scene_frame.fill(0xff556677)
         self.close_calls = 0
         self.shutdown_calls = []
 
@@ -396,10 +431,14 @@ class _PendingAvatarSession(QObject):
     def generation(self):
         return self.loader.generation
 
-    def load(self, path):
+    def load(self, path, *, presentation_target='desktop'):
         self.loader.generation += 1
         self.loads.append(path)
+        self.presentation_target = presentation_target
         return self.generation
+
+    def scene_image(self):
+        return self.scene_frame
 
     def set_renderer_selection(self, selection):
         self.renderer_choices.append(selection)
@@ -411,6 +450,182 @@ class _PendingAvatarSession(QObject):
     def shutdown(self, timeout):
         self.shutdown_calls.append(timeout)
         return True
+
+
+@pytest.fixture
+def launch_setup(tmp_path, qt_application, monkeypatch):
+    monkeypatch.setattr('amika.ui.avatar_loader.AvatarSession', _PendingAvatarSession)
+    owners = []
+
+    class ObservedSetup(SetupWindow):
+        setup_shows = 0
+
+        def showEvent(self, event):
+            self.setup_shows += 1
+            super().showEvent(event)
+
+    def launch(completed=(), *, provider_unavailable=False, vision_commentary=False):
+        paths = AppPaths(tmp_path).ensure()
+        if 'chat' in completed:
+            profile = {'adapter': 'openaiCompatible', 'baseUrl': 'http://127.0.0.1:1/v1'}
+            if vision_commentary:
+                profile['flags'] = {'supportsImages': True}
+            if provider_unavailable:
+                monkeypatch.delenv('AMIKA_STARTUP_TEST_MISSING_KEY', raising=False)
+                profile['apiKeyEnv'] = 'AMIKA_STARTUP_TEST_MISSING_KEY'
+            settings = SettingsService(paths)
+            document = settings.save_form('chat', {
+                'profiles': {'fixture': profile},
+                'slots': {'llm': {'profile': 'fixture', 'model': 'fixture'}},
+            }, 0)
+            if vision_commentary:
+                document = settings.save_form('voice', {'preferences': {'voiceEnabled': False}},
+                                              document['version'])
+                settings.save_form('vision', {
+                    'slots': {'vision': {'profile': 'fixture', 'model': 'vision-fixture'},
+                              'visionFilter': {'followLlm': True}},
+                    'preferences': {'visionEnabled': True, 'visionCommentaryEnabled': True},
+                }, document['version'])
+        progress = SetupProgress(paths)
+        for step in completed:
+            values = {'avatarPath': str(tmp_path / 'Witch.model3.json')} if step == 'avatar' else {}
+            progress.complete(step, **values)
+        wizard = ObservedSetup(paths, avatar_runtime_factory=ManualAvatarRuntime)
+        owners.append(wizard)
+        presented = []
+        wizard.launch_window_ready.connect(lambda surface: presented.append((surface, surface.isVisible())))
+        wizard.open_from_launcher()
+        assert not wizard.isVisible() and wizard.chat_window is None
+        await_settings(wizard, qt_application)
+        if wizard.avatar_runtime.work_pending:
+            assert wizard.avatar_runtime.calls[-1][0] == 'load'
+            wizard.avatar_runtime.complete(read_avatar_settings(paths.root))
+        return wizard, presented
+
+    yield launch
+    for wizard in owners:
+        wizard.close()
+        if wizard.avatar_runtime.work_pending:
+            wizard.avatar_runtime.complete(status='failed')
+        assert wizard.shutdown_avatar_loading()
+        wizard.deleteLater()
+    qt_application.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def await_launch(app, predicate):
+    deadline = time.monotonic() + 5
+    while not predicate():
+        assert time.monotonic() < deadline, 'Launcher did not finish the expected phase'
+        app.processEvents()
+        QTest.qWait(1)
+
+
+@pytest.mark.parametrize('completed,missing', [
+    ((), 'language'), (('language',), 'avatar'), (STEP_NAMES[:2], 'chat'),
+    (STEP_NAMES[:-2], 'privacy'),
+])
+def test_launcher_shows_setup_at_first_incomplete_step(launch_setup, qt_application, completed, missing):
+    wizard, presented = launch_setup(completed)
+    validation_expected = 'avatar' in completed
+    if validation_expected:
+        await_launch(qt_application, lambda: wizard.avatar_runtime.work_pending)
+        assert wizard.setup_shows == 0
+        admit_avatar_validation(wizard)
+    await_launch(qt_application, lambda: presented)
+    assert presented == [(wizard, True)] and wizard.setup_shows == 1
+    assert wizard.currentId() == STEP_NAMES.index(missing)
+    assert wizard.avatar_session is wizard.chat_window is None
+    assert [op for op, *_ in wizard.avatar_runtime.calls if op == 'validate'] == (
+        ['validate'] if validation_expected else []
+    )
+
+
+def await_scene_chat(wizard, presented, qt_application):
+    runtime = wizard.avatar_runtime
+    await_launch(qt_application, lambda: runtime.work_pending or presented)
+    assert wizard.setup_shows == 0 and presented == []
+    assert [op for op, *_ in runtime.calls] == ['load', 'validate']
+    admit_avatar_validation(wizard)
+    assert wizard.setup_shows == 0 and presented == []
+    session = wizard.avatar_session
+    assert session is not None and session.presentation_target == 'scene'
+    assert wizard.chat_window is None
+    session.ready.emit(session.generation)
+    assert not wizard.chat_window.isVisible() and presented == []
+    await_launch(qt_application, lambda: presented)
+    chat = wizard.chat_window
+    assert presented == [(chat, True)] and wizard.setup_shows == 0
+    assert not wizard.isVisible() and chat._avatar_session() is session
+    assert 'start' in wizard.progress.read()['completedSteps']
+    session.ready.emit(session.generation)
+    qt_application.processEvents()
+    assert presented == [(chat, True)] and wizard._chat_owners == [chat]
+    return chat
+
+
+@pytest.mark.parametrize('saved_steps', [
+    STEP_NAMES[:-1], STEP_NAMES, ('language', 'avatar', 'chat', 'privacy'),
+], ids=['first-start', 'previous-start', 'required-only'])
+def test_launcher_keeps_opening_chat_with_saved_vision_commentary_and_voice_off(
+        launch_setup, qt_application, monkeypatch, saved_steps):
+    quit_requests = []
+    monkeypatch.setattr(QApplication, 'quit', lambda: quit_requests.append(True))
+    wizard, presented = launch_setup(saved_steps, vision_commentary=True)
+    saved = wizard.settings.read()
+    progress = wizard.progress.read()
+    assert 'vision' in resume_steps(saved, progress)
+    assert set(progress['completedSteps']) == set(saved_steps)
+    assert saved['preferences']['voiceEnabled'] is False and saved['slots'].get('tts') is None
+    chat = await_scene_chat(wizard, presented, qt_application)
+    chat.close()
+    await_launch(qt_application, lambda: wizard._closing)
+    assert quit_requests == [True] and wizard.avatar_session.close_calls == 1
+    assert wizard.shutdown_avatar_loading()
+
+    reopened, presented = launch_setup()
+    await_scene_chat(reopened, presented, qt_application)
+    assert reopened.settings.read() == saved
+    assert set(reopened.progress.read()['completedSteps']) == {*saved_steps, 'start'}
+
+
+@pytest.mark.parametrize('failure', ['provider', 'renderer'])
+def test_launcher_reveals_setup_once_when_saved_companion_cannot_start(
+        launch_setup, qt_application, failure):
+    wizard, presented = launch_setup(STEP_NAMES[:-1], provider_unavailable=failure == 'provider')
+    if failure == 'renderer':
+        await_launch(qt_application, lambda: wizard.avatar_runtime.work_pending)
+        admit_avatar_validation(wizard)
+        session = wizard.avatar_session
+        failed_generation = session.generation
+        session.window = None
+        session.failed.emit(failed_generation, 'renderer_start_failed')
+    await_launch(qt_application, lambda: presented)
+    assert presented == [(wizard, True)] and wizard.setup_shows == 1
+    assert wizard.isVisible() and wizard.chat_window is None
+    assert 'start' not in wizard.progress.read()['completedSteps']
+    if failure == 'renderer':
+        assert session.generation > failed_generation
+        session.ready.emit(failed_generation)
+    qt_application.processEvents()
+    assert presented == [(wizard, True)] and wizard.chat_window is None
+
+
+def test_text_chat_button_dismisses_setup_without_recording_start(window, qt_application, monkeypatch):
+    configure_chat(window)
+    save_chat(window, qt_application)
+    window.setStartId(window._summary_page_id)
+    window.restart()
+    window.show()
+    assert window.chat_button.isVisible() and window.chat_button.isEnabled()
+    quit_requests = []
+    monkeypatch.setattr(QApplication, 'quit', lambda: quit_requests.append(True))
+    window.chat_button.click()
+    chat = window.chat_window
+    assert chat is not None and chat.isVisible() and not window.isVisible() and not window._closing
+    assert 'start' not in window.progress.read()['completedSteps']
+    chat.close()
+    qt_application.processEvents()
+    assert window._closing and chat._closing and quit_requests == [True]
 
 
 @pytest.mark.parametrize('initial_failure', ['provider', 'renderer', None])
@@ -475,6 +690,7 @@ def test_start_amika_from_saved_setup_and_retry(tmp_path, qt_application, monkey
         avatar_verified()
         session = window.avatar_session
         assert session.loads == [saved_model] and window.chat_window is None
+        assert session.presentation_target == 'scene'
         if initial_failure == 'renderer':
             old = session.generation
             session.failed.emit(old, 'renderer_start_failed')
@@ -488,7 +704,8 @@ def test_start_amika_from_saved_setup_and_retry(tmp_path, qt_application, monkey
 
         session.ready.emit(session.generation)
         chat = window.chat_window
-        assert chat is not None and len(window._chat_owners) == 1
+        assert chat is not None and len(window._chat_owners) == 1, window.avatar_status.text()
+        assert not chat.isVisible() and window.isVisible()
         session.ready.emit(session.generation)
         await_settings(window, qt_application)
         assert chat.isVisible() and not window.isVisible() and not window._closing
@@ -520,12 +737,13 @@ def pending_avatar(monkeypatch, window):
     window.avatar_path.setText(str(window.paths.root / "fixture.model3.json"))
     assert window.avatar_session is None
     window._test_avatar()
-    admit_avatar_preview(window)
+    admit_avatar_validation(window)
     return window.avatar_session
 
 
 def test_avatar_test_waits_for_current_preparation_result(window, pending_avatar):
     assert pending_avatar.loads == [window.avatar_path.text()]
+    assert pending_avatar.presentation_target == 'desktop'
     assert pending_avatar.cache_root == window.paths.child("cache/avatar-prepared")
     assert pending_avatar.placement_path == window.paths.avatar_placement_file
     assert not window.inspect_button.isEnabled()
@@ -534,6 +752,41 @@ def test_avatar_test_waits_for_current_preparation_result(window, pending_avatar
     assert window.inspect_button.isEnabled()
     assert window.avatar_window is pending_avatar.window
     assert window.avatar_status.text() == "Avatar siap."
+
+
+@pytest.mark.parametrize('report', [
+    {'graphics_mode': 'system'},
+    {'renderer_backend': 'legacy', 'graphics_mode': 'software'},
+    {'renderer_backend': 'native-core', 'graphics_mode': 'system'},
+], ids=['automatic', 'cpu', 'native-core'])
+def test_ready_avatar_receives_playback_until_replaced(window, pending_avatar, report):
+    from test_avatar_playback_relay import Proxy, cue
+
+    proxy = Proxy()
+    proxy.report = lambda: report
+    pending_avatar.window = proxy
+    generation = pending_avatar.generation
+    pending_avatar.ready.emit(generation)
+
+    clock = window.playback_player.clock
+    token = clock.begin('turn', 'speech', 'segment', sample_rate=16000, voice_frames=16000)
+    assert window.playback_relay.begin(token, cue())
+    clock.advance(token, 4000)
+    window.playback_player.position_changed.emit(token, .25)
+    assert [packet['operation'] for packet in proxy.packets] == ['begin', 'position']
+
+    replacement = Proxy()
+    replacement.report = lambda: report
+    current = pending_avatar.load(window.avatar_path.text())
+    pending_avatar.window = replacement
+    pending_avatar.ready.emit(generation)
+    assert window.playback_relay.identity == token
+    pending_avatar.ready.emit(current)
+    assert proxy.packets[-1]['operation'] == 'cancel'
+    assert all(packet['model_session'] == generation for packet in proxy.packets)
+    assert window.playback_relay.model_session == current
+    window.playback_player.position_changed.emit(token, .25)
+    assert not replacement.packets
 
 
 @pytest.mark.parametrize("result", ["ready", "failed"])
@@ -560,7 +813,7 @@ def test_avatar_retry_preserves_pending_status_against_old_results(window, pendi
     assert "native_load_failed" in window.avatar_status.text()
 
     window._test_avatar()
-    admit_avatar_preview(window)
+    admit_avatar_validation(window)
     assert window.avatar_session is pending_avatar
     assert len(pending_avatar.loads) == 2
     assert pending_avatar.generation > previous
@@ -587,7 +840,7 @@ def test_explicit_avatar_retry_waits_for_failed_child_exit(window, pending_avata
     assert window.inspect_button.isEnabled()
     process.stopped = True
     window._test_avatar()
-    admit_avatar_preview(window)
+    admit_avatar_validation(window)
     assert pending_avatar.generation > generation and len(pending_avatar.loads) == len(loads) + 1
 
 
