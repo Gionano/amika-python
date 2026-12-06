@@ -221,6 +221,13 @@ def run_chat_vision_probe(data, report):
         monitor.controls['screen']['enabled'].setChecked(True)
         wait(lambda: session.slots['screen']['capture'] is not None)
         old = session.slots['screen']['capture']
+        old.emit('Local screen preview.')
+        wait(lambda: session.source_is_live('screen'))
+        monitor.close_button.click()
+        pump()
+        checks['local_screen_stays_live_in_chat_after_monitor_close'] = (
+            not session.continuous_vision and not session.presence.active and not requests
+            and session.source_is_live('screen') and session.slots['screen']['capture'] is old)
         send('Look at the screen error.', 'screen')
         owner = explicit(('screen',))['screen']
         owner.emit('Fresh screen fixture error.')
@@ -251,11 +258,14 @@ def run_chat_vision_probe(data, report):
             and all(item['body']['messages'][-1] == {'role': 'user', 'content': 'lihat ini'}
                     for item in stages('routed')))
 
+        monitor = window.vision.open()
         monitor._cameras()
         wait(lambda: monitor.cameras.count() == 1)
+        monitor.cameras.setCurrentIndex(0)
         monitor.controls['webcam']['enabled'].setChecked(True)
         wait(lambda: session.slots['webcam']['capture'] is not None)
         camera = session.slots['webcam']['capture']
+        monitor.continuous_vision.setChecked(True)
         camera.emit('Cached camera fixture must not replace failure.')
         wait(lambda: session.sources['webcam'].accepted is not None)
         send('Compare the screen and webcam.', 'both')
@@ -272,6 +282,7 @@ def run_chat_vision_probe(data, report):
                     for item in stages('both'))
             and len([item for item in requests if item['phase'] == 'both' and item['stage'] == 'vision']) == 2)
 
+        monitor.continuous_vision.setChecked(False)
         monitor.controls['webcam']['enabled'].setChecked(False)
         pump()
         before = len([item for item in requests if item['stage'] == 'vision'])

@@ -16,7 +16,8 @@ def test_native_chat_vision_fixture_closes_all_owners_without_claiming_devices(t
     data, report = tmp_path / 'fixture', tmp_path / 'fixture/report.json'
     result = chat_probe.run_chat_vision_probe(data, report)
     assert result['valid'], result
-    assert len(result['checks']) == 11 and all(result['checks'].values())
+    assert result['checks']['local_screen_stays_live_in_chat_after_monitor_close']
+    assert all(result['checks'].values())
     assert result['vision_requests'] == 5 and result['router_requests'] == 1
     assert result['stage_requests'] == 10 and result['capture_sessions'] >= 8
     assert result['owned_workers_stopped'] and result['owned_capture_workers_stopped']
