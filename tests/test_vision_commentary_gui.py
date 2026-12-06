@@ -3,17 +3,21 @@
 from concurrent.futures import Future
 from types import SimpleNamespace
 
+from amika.conversation.automation import Cancellation
 from amika.conversation.proactive import ProactiveConversation
 from amika.ui import vision_commentary
 from amika.vision.commentary import CommentaryState
 
 
 def rig():
-    source = SimpleNamespace(active=True, session_id='screen-capture', generation=1,
-                              prompt_version=0, accepted=None, recent=None,
-                              snapshot=lambda: {'freshness': 'recent'})
-    session = SimpleNamespace(closed=False, halted=False, presence=SimpleNamespace(active=True),
-        clock=lambda: 2100., sources={'screen': source, 'webcam': SimpleNamespace(active=False, generation=0)},
+    sources = {
+        name: SimpleNamespace(active=name == 'screen', session_id=f'{name}-capture', generation=1,
+                              prompt_version=0, accepted=None, recent=None, snapshot=lambda: {'freshness': 'recent'})
+        for name in ('screen', 'webcam')
+    }
+    session = SimpleNamespace(closed=False, halted=False, continuous_vision=True, presence=SimpleNamespace(active=True),
+        clock=lambda: 2100., sources=sources, slots={name: {'analysis_error': None} for name in sources},
+        selection_snapshot=lambda: {name: {'active': source.active} for name, source in sources.items()},
         subscribe_selection=lambda callback: None)
     policy = ProactiveConversation()
     policy.register('chat-a', 0)
@@ -31,7 +35,7 @@ def rig():
     bridge.retained_owners = []
     bridge._job = bridge._speech_ticket = bridge._session = bridge._observed_session = None
     bridge.status = SimpleNamespace(setText=lambda value: None)
-    return bridge, source
+    return bridge, sources['screen']
 
 
 def observation(text, captured, generated, *, version=0):
@@ -56,6 +60,55 @@ def test_reconfigured_prompt_never_enters_commentary_window():
     source.accepted = observation('retired prompt result', 1000., 1100., version=1)
     bridge._sync_sources()
     assert not bridge.state._sources['screen']['entries']
+
+
+def test_pending_commentary_survives_monitor_close_and_cancels_with_continuous_vision():
+    bridge, source = rig()
+    session = bridge.window.vision.session
+    source.accepted = observation('first scene', 1000., 1100.)
+    now = bridge._sync_sources()
+    activity = bridge.window.automation.policy._sequence
+    history = [{'role': 'user', 'content': 'Comment on the game.'}]
+    ticket = bridge.state.begin('screen', now, activity, history)
+    assert ticket is not None
+    cancellation = Cancellation()
+    bridge._job = {'ticket': ticket, 'cancellation': cancellation}
+
+    session.presence.active = False
+    bridge._source_changed('screen', 'presence')
+    assert bridge._current(ticket, now)
+    assert not cancellation.is_set()
+
+    session.continuous_vision = False
+    bridge._source_changed('screen', 'analysis')
+    assert cancellation.is_set()
+    assert not bridge._current(ticket, now)
+    assert bridge.state.finish(ticket)
+    session.clock = lambda: 33000.
+    source.accepted = observation('next scene', 32000., 32050.)
+    now = bridge._sync_sources()
+    assert bridge.state.begin('screen', now, activity, history) is None
+
+
+def test_analysis_error_retires_only_the_affected_commentary_source():
+    bridge, screen = rig()
+    session = bridge.window.vision.session
+    camera = session.sources['webcam']
+    camera.active = True
+    screen.accepted = observation('game started', 1000., 1100.)
+    camera.accepted = observation('a painting', 2000., 2050.)
+    now = bridge._sync_sources()
+    activity = bridge.window.automation.policy._sequence
+    history = [{'role': 'user', 'content': 'Comment on what you see.'}]
+    ticket = bridge.state.begin('screen', now, activity, history)
+    assert bridge._current(ticket, now)
+
+    session.slots['screen']['analysis_error'] = 'PROVIDER_UNAVAILABLE'
+    bridge._sync_sources()
+    assert not bridge._current(ticket, now)
+    assert bridge.state.finish(ticket)
+    camera_ticket = bridge.state.begin('webcam', now, activity, history)
+    assert bridge._current(camera_ticket, now)
 
 
 def test_stopped_service_does_not_release_blocked_executor_owner(monkeypatch):

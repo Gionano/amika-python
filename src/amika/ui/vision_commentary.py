@@ -58,10 +58,11 @@ class VisionCommentary:
             self._observed_session = session
             session.subscribe_selection(self._source_changed)
         now = session.clock() if session is not None else time.monotonic() * 1000
+        selections = session.selection_snapshot() if session is not None and session.continuous_vision else {}
         for name in ('screen', 'webcam'):
             source = session.sources[name] if session is not None else None
-            active = bool(source is not None and source.active and session.presence.active
-                          and not session.closed and not session.halted)
+            active = (name in selections and selections[name]['active'] and source.active
+                      and session.slots[name]['analysis_error'] is None)
             self.state.set_source(name, active, source.session_id if active else None,
                                   source.generation if source is not None else 0, now)
             if not active:
