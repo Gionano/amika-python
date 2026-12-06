@@ -275,6 +275,7 @@ def run_vision_commentary_probe(data, report):
         monitor.region[3].setValue(48)
         monitor.controls['screen']['enabled'].setChecked(True)
         session = window.vision.session
+        monitor.continuous_vision.setChecked(True)
         wait(lambda: session.slots['screen']['capture'] is not None)
         capture = session.slots['screen']['capture']
         capture.emit(description)
@@ -326,8 +327,9 @@ def run_vision_commentary_probe(data, report):
             and not devices and not sockets and not window._history)
         close(window, player)
 
-        for action in ('context', 'activity', 'selection', 'monitor', 'expiry'):
+        for action in ('context', 'activity', 'selection', 'continuous_off', 'expiry'):
             selected_phase = 'reflection-' + action
+            reflection_gate = gates[(selected_phase, 'reflection')] = Event()
             window, player = open_window(selected_phase)
             window.voice_checkbox.setChecked(True)
             window.automation.checkbox.setChecked(True)
@@ -349,8 +351,6 @@ def run_vision_commentary_probe(data, report):
                 successor_gate = gates[(selected_phase, 'successor')] = Event()
                 capture.emit('A changed screen awaiting its description.', successor_gate)
                 wait(lambda: session.sources['screen'].snapshot()['freshness'] == 'recent')
-            else:
-                gates[(selected_phase, 'reflection')] = Event()
             while window.active_turn is not None:
                 if player.worker is not None:
                     worker = player.worker
@@ -361,6 +361,9 @@ def run_vision_commentary_probe(data, report):
                     raise RuntimeError('The voiced reflection fixture did not settle.')
             wait(lambda: bool(calls('reflection')))
             if action == 'context':
+                monitor.close()
+                pump()
+                reflection_gate.set()
                 wait(lambda: window.automation._job is None)
                 body = json.loads(calls('reflection')[0]['body']['messages'][-1]['content'])
                 context = body['visionContext']
@@ -375,18 +378,21 @@ def run_vision_commentary_probe(data, report):
                     and len(window._history) == 2
                     and _HINT not in json.dumps(window._history)
                     and len([item for item in sockets if item.phase == selected_phase]) == 2)
+                checks['closing_last_monitor_preserves_inflight_visual_reflection'] = (
+                    not session.presence.clients and window.automation.guidance()['hint'] == _HINT
+                    and session.source_is_live('webcam') and session.source_is_live('screen'))
                 successor_gate.set()
             else:
                 if action == 'activity':
                     window.input.setPlainText('New actual typing wins reflection.')
                 elif action == 'selection':
                     reselect(session, capture)
-                elif action == 'monitor':
-                    monitor.close()
+                elif action == 'continuous_off':
+                    monitor.continuous_vision.setChecked(False)
                 else:
                     now[0] += 5001
                 pump()
-                gates[(selected_phase, 'reflection')].set()
+                reflection_gate.set()
                 wait(lambda: window.automation._job is None)
                 checks[action + '_cancels_visual_reflection_and_private_guidance'] = (
                     not window.automation.guidance()['hint'] and len(window._history) == 2
@@ -409,7 +415,12 @@ def run_vision_commentary_probe(data, report):
         history = tuple(dict(item) for item in window._history)
         window.voice_checkbox.setChecked(True)
         window.vision_commentary.checkbox.setChecked(True)
-        screen(window, 'The discussed game achievement is visible.')
+        gate = gates[('relevant', 'visionFilter')] = Event()
+        monitor, session, capture = screen(window, 'The discussed game achievement is visible.')
+        wait(lambda: bool(calls('visionFilter')))
+        monitor.close()
+        pump()
+        gate.set()
         wait(lambda: player.worker is not None)
         worker = player.worker
         turn = window._active
@@ -433,6 +444,10 @@ def run_vision_commentary_probe(data, report):
             window._history == [*history, {'role': 'assistant', 'content': _COMMENT}]
             and len([item for item in sockets if item.phase == 'relevant']) == 1
             and len(calls('visionFilter')) == 1)
+        checks['closing_last_monitor_preserves_capture_and_inflight_commentary'] = (
+            not session.presence.clients and session.continuous_vision
+            and session.slots['screen']['capture'] is capture and session.source_is_live('screen')
+            and not capture.cancelled and window._history[-1]['content'] == _COMMENT)
         checks['commentary_uses_saved_filter_tts_and_untrusted_context'] = (
             'untrusted' in calls('visionFilter')[0]['body']['messages'][0]['content'].lower()
             and all(item['slot'] not in ('planner', 'router') for item in requests)
@@ -468,7 +483,7 @@ def run_vision_commentary_probe(data, report):
             and len([item for item in sockets if item.phase == 'cancel-playback']) == 1)
         close(window, player)
 
-        for action in ('activity', 'selection', 'monitor', 'expiry'):
+        for action in ('activity', 'selection', 'continuous_off', 'expiry'):
             selected_phase = 'cancel-' + action
             gate = gates[(selected_phase, 'visionFilter')] = Event()
             window, player = open_window(selected_phase)
@@ -481,8 +496,8 @@ def run_vision_commentary_probe(data, report):
                 window.input.setPlainText('New actual typing wins.')
             elif action == 'selection':
                 reselect(session, capture)
-            elif action == 'monitor':
-                monitor.close()
+            elif action == 'continuous_off':
+                monitor.continuous_vision.setChecked(False)
             else:
                 now[0] += 5001
             pump()
@@ -491,6 +506,11 @@ def run_vision_commentary_probe(data, report):
             checks[action + '_cancels_filter_without_late_speech_or_history'] = (
                 not [item for item in sockets if item.phase == selected_phase]
                 and len(window._history) == 2)
+            if action == 'continuous_off':
+                checks['continuous_off_clears_passive_context_and_preserves_capture'] = (
+                    not session.continuous_vision and session.visual_snapshot() is None
+                    and session.slots['screen']['capture'] is capture and session.source_is_live('screen')
+                    and not capture.cancelled)
             close(window, player)
 
         checks['provider_io_runs_off_gui_thread'] = (bool(provider_threads)

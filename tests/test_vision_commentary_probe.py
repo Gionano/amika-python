@@ -17,7 +17,12 @@ def test_native_visual_reflection_commentary_fixture_closes_owners_and_keeps_evi
     report = data / 'report.json'
     result = commentary_probe.run_vision_commentary_probe(data, report)
     assert result['valid'], result
-    assert len(result['checks']) == 21 and all(result['checks'].values())
+    assert len(result['checks']) == 24 and all(result['checks'].values())
+    assert result['checks']['closing_last_monitor_preserves_inflight_visual_reflection']
+    assert result['checks']['closing_last_monitor_preserves_capture_and_inflight_commentary']
+    assert result['checks']['continuous_off_clears_passive_context_and_preserves_capture']
+    assert result['checks']['continuous_off_cancels_visual_reflection_and_private_guidance']
+    assert result['checks']['continuous_off_cancels_filter_without_late_speech_or_history']
     assert result['reflection_requests'] == 5 and result['filter_requests'] == 7
     assert result['speech_requests'] == 12 and result['playback_sessions'] == 12
     assert result['vision_requests'] == 15 and result['capture_sessions'] == 17
