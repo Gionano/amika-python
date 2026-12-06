@@ -31,7 +31,42 @@ def avatar_settings_runtime(parent, *, root):
     return AvatarSettingsRuntime(parent, root=root)
 
 
+def _settings_write_failure_text(failure, language):
+    phase, operation, os_code = failure
+    index = 0 if language == 'en' else 1
+    phase_labels = {
+        'prepare_journal': ('preparing the save journal', 'menyiapkan jurnal penyimpanan'),
+        'commit_journal': ('committing the save journal', 'menyelesaikan jurnal penyimpanan'),
+        'settings': ('updating the settings file', 'memperbarui berkas pengaturan'),
+        'credentials': ('updating the encrypted credentials', 'memperbarui kredensial terenkripsi'),
+        'storage': ('accessing local storage', 'mengakses penyimpanan lokal'),
+    }
+    operation_labels = {
+        'mkdir': ('create folder', 'buat folder'),
+        'open': ('open temporary file', 'buka berkas sementara'),
+        'write': ('write temporary file', 'tulis berkas sementara'),
+        'flush': ('flush temporary file', 'tulis buffer ke berkas sementara'),
+        'fsync': ('sync temporary file', 'sinkronkan berkas sementara'),
+        'close': ('close temporary file', 'tutup berkas sementara'),
+        'replace': ('rename temporary file', 'ganti nama berkas sementara'),
+        'read': ('read file', 'baca berkas'),
+        'lock': ('acquire file lock', 'ambil kunci berkas'),
+    }
+    action = phase_labels[phase][index]
+    message = (f'Settings save failed while {action}' if index == 0
+               else f'Gagal menyimpan pengaturan saat {action}')
+    details = []
+    if operation is not None:
+        details.append(operation_labels[operation][index])
+    if os_code is not None:
+        system, number = os_code
+        details.append(f'{system} error {number}' if index == 0 else f'galat {system} {number}')
+    return f"{message} ({', '.join(details)})." if details else f'{message}.'
+
+
 def safe_settings_error(error, language='en'):
+    from amika.settings.runtime import SettingsRuntimeError
+
     if isinstance(error, SettingsError):
         if language == 'en':
             return str(SettingsError(error.code))
@@ -40,6 +75,18 @@ def safe_settings_error(error, language='en'):
                 'SECRET_STORAGE': 'Kredensial tidak dapat dibaca atau disimpan.',
                 'STORAGE': 'Penyimpanan pengaturan belum tersedia.'}.get(
                     error.code, 'Pengaturan tidak dapat disimpan. Periksa formulir dan coba lagi.')
+    if isinstance(error, SettingsRuntimeError):
+        if error.code == 'STORAGE' and error.write_failure is not None:
+            return _settings_write_failure_text(error.write_failure, language)
+        if language == 'en':
+            return str(SettingsRuntimeError(error.code))
+        return {'TIMEOUT': 'Operasi pengaturan masih dihentikan. Coba pembersihan lagi.',
+                'CLEANUP': 'Pembersihan pengaturan belum selesai. Tunggu dan coba pembersihan lagi.',
+                'CLOSED': 'Pengaturan sudah ditutup.',
+                'BUSY': 'Operasi pengaturan masih berjalan. Tunggu dan coba lagi.',
+                'LOCK_BUSY': 'Operasi lain sedang menggunakan berkas pengaturan. Tunggu sebentar, lalu simpan lagi.',
+                'STORAGE': 'Penyimpanan pengaturan belum tersedia. Periksa akses lalu coba lagi.'}.get(
+                    error.code, 'Pengaturan belum selesai. Pertahankan formulir dan coba lagi.')
     return ('Settings could not finish. Preserve the draft and retry.' if language == 'en' else
             'Pengaturan belum selesai. Pertahankan formulir dan coba lagi.')
 
@@ -110,6 +157,7 @@ class SettingsWindow(QDialog):
     # An accepted durable snapshot notification also covers explicit reads and
     # recovered admitted saves; it does not imply that this dialog wrote a file.
     saved = Signal(object)
+    privacy_saved = Signal(object)
     avatar_saved = Signal(object)
 
     def __init__(self, paths, parent=None, *, language='en', runtime_factory=None,
@@ -143,38 +191,50 @@ class SettingsWindow(QDialog):
         self.avatar_runtime.event.connect(self._avatar_event)
         self.retained_owners = []
         self.setWindowTitle(self.text('Amika Settings', 'Pengaturan Amika'))
-        self.resize(790, 760)
+        self.resize(860, 760)
+        from .theme import APP_STYLESHEET
+        self.setStyleSheet(APP_STYLESHEET)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
         self.tabs = QTabWidget()
         for step, form in self.forms.forms.items():
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setWidget(form)
             self.tabs.addTab(scroll, self.text(*FORM_TITLES[step]))
-        layout.addWidget(self.tabs)
+        layout.addWidget(self.tabs, 1)
         self.engines_button = QPushButton(self.text('Manage local engines…', 'Kelola mesin lokal…'))
         self.engines_button.clicked.connect(self.open_engines)
-        layout.addWidget(self.engines_button)
         self.status = QLabel(self.text('Loading saved settings…', 'Membaca pengaturan tersimpan…'))
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
+        self.status.setProperty("role", "hint")
         layout.addWidget(self.status)
-        row = QHBoxLayout()
-        self.save_button = QPushButton(self.text('Save this form', 'Simpan formulir ini'))
-        self.reload_button = QPushButton(self.text('Reload this form', 'Muat ulang formulir ini'))
-        self.cancel_button = QPushButton(self.text('Discard this draft', 'Buang perubahan formulir ini'))
-        self.close_button = QPushButton(self.text('Close', 'Tutup'))
-        self.retry_button = QPushButton(self.text('Retry cleanup', 'Coba pembersihan lagi'))
-        for button in (self.save_button, self.reload_button, self.cancel_button, self.close_button):
-            row.addWidget(button)
-        layout.addLayout(row)
-        layout.addWidget(self.retry_button)
         test_row = QHBoxLayout()
+        test_row.setSpacing(8)
         self.test_slot = QComboBox()
         self.test_button = QPushButton(self.text('Test selected provider', 'Uji penyedia terpilih'))
         test_row.addWidget(self.test_slot)
         test_row.addWidget(self.test_button)
+        test_row.addWidget(self.engines_button)
+        test_row.addStretch()
         layout.addLayout(test_row)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.save_button = QPushButton(self.text('Save this form', 'Simpan formulir ini'))
+        self.save_button.setProperty("variant", "primary")
+        self.reload_button = QPushButton(self.text('Reload this form', 'Muat ulang formulir ini'))
+        self.cancel_button = QPushButton(self.text('Discard this draft', 'Buang perubahan formulir ini'))
+        self.cancel_button.setProperty("variant", "subtle")
+        self.close_button = QPushButton(self.text('Close', 'Tutup'))
+        self.retry_button = QPushButton(self.text('Retry cleanup', 'Coba pembersihan lagi'))
+        self.retry_button.setProperty("variant", "subtle")
+        for button in (self.save_button, self.reload_button, self.cancel_button, self.retry_button):
+            row.addWidget(button)
+        row.addStretch()
+        row.addWidget(self.close_button)
+        layout.addLayout(row)
         self.save_button.clicked.connect(self.save_selected)
         self.reload_button.clicked.connect(self.reload_selected)
         self.cancel_button.clicked.connect(self.discard_selected)
@@ -314,6 +374,8 @@ class SettingsWindow(QDialog):
             return False
         self._pending = {'future': future, 'operation': operation, 'step': step,
                          'revision': form.revision, 'initial': initial}
+        if operation == 'save' and payload['step'] == 'privacy':
+            self._pending['privacy_version'] = payload['expected_version'] + 1
         self._buttons()
         return True
 
@@ -408,6 +470,9 @@ class SettingsWindow(QDialog):
             was_ready = self._ready
             self.document = deepcopy(document)
             self._ready = True
+            # A new settings revision must belong to the submitted Privacy save.
+            if request.get('privacy_version') == document['version']:
+                self.privacy_saved.emit(deepcopy(document))
             self.saved.emit(deepcopy(document))
             if self._closing:
                 return

@@ -11,6 +11,7 @@ from PySide6.QtCore import QEvent, QObject, Signal
 from PySide6.QtWidgets import QApplication
 
 from amika.core.paths import AppPaths
+from amika.settings.runtime import SettingsRuntimeError
 from amika.settings.schema import SettingsError, empty_settings
 from amika.ui.settings_window import SettingsWindow
 from amika.ui.setup_window import SetupWindow
@@ -195,7 +196,8 @@ def test_setup_language_translation_preserves_renderer_draft_revision(windows):
     wizard = windows('wizard')
     revision = wizard._renderer_revision
     wizard.language_choice.setCurrentIndex(1)
-    assert wizard.renderer_choice.itemText(0) == 'Compatibility renderer'
+    assert wizard.renderer_choice.itemText(0) == 'Automatic (GPU or CPU)'
+    assert wizard.renderer_choice.itemText(2) == 'CPU (software)'
     assert wizard._avatar_choose_button.text() == 'Choose Witch model…'
     assert wizard._renderer_revision == revision
 
@@ -275,24 +277,62 @@ def test_dialog_save_does_not_rebase_another_dirty_form(windows):
     assert dialog._versions['vision'] == 1 and not privacy.dirty
 
 
-def test_late_dialog_save_commits_version_and_emits_without_erasing_new_draft(windows):
-    dialog = windows()
+@pytest.mark.parametrize('edit_during_save', [False, True])
+def test_privacy_commit_emits_before_generic_save_and_preserves_newer_drafts(windows, edit_during_save):
+    dialog = windows(value=snapshot(4))
     form = select(dialog, 'privacy')
     accepted = []
-    dialog.saved.connect(accepted.append)
+    dialog.privacy_saved.connect(lambda document: accepted.append(('privacy', document)))
+    dialog.saved.connect(lambda document: accepted.append(('saved', document)))
     form.checkboxes['cameraCaptureAllowed'].setChecked(True)
-    dialog.save_selected()
-    form.checkboxes['screenCaptureAllowed'].setChecked(True)
-    dialog.runtime.complete(snapshot(1, preferences={'cameraCaptureAllowed': True}))
+    assert dialog.save_selected() and dialog.runtime.calls[-1][1]['expected_version'] == 4
+    if edit_during_save:
+        form.checkboxes['screenCaptureAllowed'].setChecked(True)
+    committed = snapshot(5, preferences={'cameraCaptureAllowed': True})
+    dialog.runtime.complete(committed)
     dialog.tick()
-    assert dialog.document['version'] == 1 and accepted[0]['version'] == 1
-    assert form.dirty and form.checkboxes['screenCaptureAllowed'].isChecked()
-    assert dialog._versions['privacy'] == 0
+    assert accepted == [('privacy', committed['document']), ('saved', committed['document'])]
+    assert form.dirty == form.checkboxes['screenCaptureAllowed'].isChecked() == edit_during_save
+    assert dialog._versions['privacy'] == (4 if edit_during_save else 5)
+
+
+def test_superseding_document_is_not_a_commit_of_the_submitted_privacy_draft(windows):
+    dialog = windows(value=snapshot(4))
+    privacy_notifications = []
+    saved = []
+    dialog.privacy_saved.connect(privacy_notifications.append)
+    dialog.saved.connect(lambda document: saved.append(document['version']))
+    privacy = select(dialog, 'privacy')
+    privacy.checkboxes['cameraCaptureAllowed'].setChecked(True)
+    select(dialog, 'voice').checkboxes['voiceEnabled'].setChecked(True)
+    assert dialog.save_selected()
+    select(dialog, 'privacy')
+    dialog.runtime.complete(snapshot(5, preferences={'voiceEnabled': True}))
+    dialog.tick()
+    assert saved == [5] and privacy_notifications == [] and privacy.dirty
+    assert dialog.save_selected() and dialog.runtime.calls[-1][1]['expected_version'] == 4
+    dialog.runtime.complete(snapshot(6, preferences={'voiceEnabled': True, 'cameraCaptureAllowed': True}))
+    dialog.tick()
+    assert saved == [5, 6] and privacy_notifications == []
+
+
+def test_privacy_save_returning_the_same_version_does_not_signal_a_commit(windows):
+    current = snapshot(4)
+    dialog = windows(value=current)
+    accepted = []
+    dialog.privacy_saved.connect(accepted.append)
+    select(dialog, 'privacy')
+    assert dialog.save_selected()
+    dialog.runtime.complete(current)
+    dialog.tick()
+    assert accepted == []
 
 
 def test_conflict_keeps_draft_until_selected_reload(windows):
     dialog = windows()
     form = select(dialog, 'privacy')
+    privacy_notifications = []
+    dialog.privacy_saved.connect(privacy_notifications.append)
     form.checkboxes['cameraCaptureAllowed'].setChecked(True)
     dialog.save_selected()
     dialog.runtime.fail(SettingsError('CONFLICT'))
@@ -305,6 +345,25 @@ def test_conflict_keeps_draft_until_selected_reload(windows):
     assert not form.dirty and dialog._versions['privacy'] == 2
     assert not form.checkboxes['cameraCaptureAllowed'].isChecked()
     assert form.checkboxes['screenCaptureAllowed'].isChecked()
+    assert privacy_notifications == []
+
+
+def test_busy_settings_save_reports_safe_message_and_keeps_voice_draft(windows):
+    dialog = windows()
+    form = select(dialog, 'voice')
+    form.checkboxes['voiceEnabled'].setChecked(True)
+    assert dialog.save_selected()
+    error = SettingsRuntimeError('LOCK_BUSY')
+    error.args = ('private fixture storage details',)
+    dialog.runtime.fail(error)
+    dialog.tick()
+    assert dialog.status.text() == 'Another settings operation is using the files. Wait a moment, then save again.'
+    assert form.dirty and form.checkboxes['voiceEnabled'].isChecked()
+    assert dialog.save_selected() and dialog.runtime.calls[-1][1]['expected_version'] == 0
+    dialog.runtime.complete({'document': snapshot(1, preferences={'voiceEnabled': True})['document']})
+    dialog.tick()
+    assert dialog.status.text() == 'Settings are saved.'
+    assert not form.dirty and form.checkboxes['voiceEnabled'].isChecked()
 
 
 def test_late_selected_reload_preserves_edits_after_request(windows):
@@ -322,7 +381,9 @@ def test_late_selected_reload_preserves_edits_after_request(windows):
 def test_accepted_durable_reads_notify_host_and_preserve_independent_drafts(windows, operation):
     dialog = windows(loaded=operation != 'initial')
     notifications = []
+    privacy_notifications = []
     dialog.saved.connect(notifications.append)
+    dialog.privacy_saved.connect(privacy_notifications.append)
     voice = dialog.forms.form('voice')
     voice.checkboxes['voiceEnabled'].setChecked(True)
     revision = voice.revision
@@ -331,12 +392,12 @@ def test_accepted_durable_reads_notify_host_and_preserve_independent_drafts(wind
         dialog.reload_selected()
     elif operation == 'retry_cleanup':
         dialog._submit('retry_cleanup', None)
-    value = snapshot(4, preferences={'cameraCaptureAllowed': True})
+    value = snapshot(1, preferences={'cameraCaptureAllowed': True})
     dialog.runtime.complete(value)
     dialog.tick()
-    assert notifications == [value['document']]
+    assert notifications == [value['document']] and privacy_notifications == []
     assert voice.dirty and voice.revision == revision and dialog._versions['voice'] == 0
-    assert dialog.document['version'] == 4
+    assert dialog.document['version'] == 1
 
 
 @pytest.mark.parametrize('result', ['failed', 'invalid', 'stale', 'conflicting_version', 'provider'])
