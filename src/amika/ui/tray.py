@@ -2,30 +2,15 @@
 
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QPolygon
+from PySide6.QtCore import QEvent, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from amika.ui import ICON_DIR
 
 
 def _tray_icon():
-    """Draw the Amika crystal at native notification-area sizes."""
-    icon = QIcon()
-    for size in (16, 24, 32, 48):
-        pixmap = QPixmap(size, size)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.scale(size / 16, size / 16)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor('#286eb4'))
-        painter.drawEllipse(1, 1, 14, 14)
-        painter.setBrush(QColor('#5fcdff'))
-        painter.drawPolygon(QPolygon([QPoint(8, 1), QPoint(15, 8), QPoint(8, 15), QPoint(1, 8)]))
-        painter.setBrush(QColor('#d2f5ff'))
-        painter.drawPolygon(QPolygon([QPoint(8, 4), QPoint(12, 8), QPoint(8, 12), QPoint(4, 8)]))
-        painter.end()
-        icon.addPixmap(pixmap)
-    return icon
+    return QIcon(str(ICON_DIR / "tray-icon.png"))
 
 
 def _active_avatar(session):
@@ -34,9 +19,20 @@ def _active_avatar(session):
     return session.window
 
 
-def avatar_hotkey_handlers(session):
+def _in_scene(session, scene_binding):
+    return scene_binding is not None and getattr(session, 'presentation_target', None) == 'scene'
+
+
+def avatar_hotkey_handlers(session, *, scene_binding=None):
     def toggle(command):
-        window = _active_avatar(session())
+        current = session()
+        window = _active_avatar(current)
+        if window is None or getattr(current, 'target_pending', False):
+            return
+        if _in_scene(current, scene_binding):
+            if command == 'visibility':
+                scene_binding.set_avatar_visible(not scene_binding.avatar_visible)
+            return
         state = getattr(window, 'presentation', None)
         if state is None:
             return
@@ -54,10 +50,16 @@ def _action_label(name, shortcut):
 
 
 class AvatarTrayActions:
-    def __init__(self, menu, session, language, shortcut=lambda _: ''):
+    def __init__(self, menu, session, language, shortcut=lambda _: '', *, scene_binding=None):
         self.menu, self.session, self.language = menu, session, language
         self.shortcut = shortcut
+        self.scene_binding = scene_binding
         self.visibility = menu.addAction('')
+        self.show_desktop = None
+        if scene_binding is not None:
+            self.show_desktop = menu.addAction('')
+            self.show_desktop.setCheckable(True)
+            self.show_desktop.triggered.connect(self._set_desktop)
         self.edit = menu.addAction('')
         self.click_through = menu.addAction('')
         self.reset = menu.addAction('')
@@ -83,24 +85,44 @@ class AvatarTrayActions:
                                         self.shortcut('edit')))
         self.click_through.setText('Click-through' if english else 'Tembus klik')
         self.reset.setText('Reset position and size' if english else 'Atur ulang posisi dan ukuran')
-        window = self._window()
+        session = self.session()
+        window = _active_avatar(session)
+        in_scene = _in_scene(session, self.scene_binding)
+        switching = getattr(session, 'target_pending', False)
         state = getattr(window, 'presentation', None)
         visible, click_through = state if state is not None else (False, False)
-        available = state is not None and not window.presentation_pending
-        editing = state is not None and window.edit_mode
+        available = (window is not None and (in_scene or state is not None)
+                     and not window.presentation_pending and not switching)
+        editing = not in_scene and state is not None and window.edit_mode
+        if self.show_desktop is not None:
+            self.show_desktop.setText('Show on desktop' if english else 'Tampilkan di desktop')
+            self.show_desktop.setEnabled(available and callable(getattr(session, 'set_presentation_target', None))
+                                         and self.scene_binding.window.isVisible())
+            self.show_desktop.setChecked(window is not None and not in_scene)
         self.visibility.setEnabled(available)
-        self.visibility.setChecked(visible)
-        self.edit.setEnabled(available and visible)
+        self.visibility.setChecked(self.scene_binding.avatar_visible if in_scene and window else visible)
+        can_edit = available and visible and not in_scene
+        self.edit.setEnabled(can_edit)
         self.edit.setChecked(editing)
-        self.click_through.setEnabled(available and visible and not editing)
-        self.click_through.setChecked(click_through and not editing)
-        self.reset.setEnabled(available and visible)
+        self.click_through.setEnabled(can_edit and not editing)
+        self.click_through.setChecked(not in_scene and click_through and not editing)
+        self.reset.setEnabled(can_edit)
 
     def _set_visibility(self, visible):
-        window = self._window()
+        session = self.session()
+        window = _active_avatar(session)
         state = getattr(window, 'presentation', None)
-        if state is not None:
-            window.set_presentation(visible=visible, click_through=state[1])
+        if window is not None and not getattr(session, 'target_pending', False):
+            if _in_scene(session, self.scene_binding):
+                self.scene_binding.set_avatar_visible(visible)
+            elif state is not None:
+                window.set_presentation(visible=visible, click_through=state[1])
+        self.refresh()
+
+    def _set_desktop(self, enabled):
+        session = self.session()
+        if _active_avatar(session) is not None and not session.target_pending:
+            session.set_presentation_target('desktop' if enabled else 'scene')
         self.refresh()
 
     def _set_click_through(self, enabled):
@@ -219,8 +241,8 @@ class ChatTray(QSystemTrayIcon):
         self.chat = chat
         self.setToolTip('Amika')
         menu = QMenu(chat)
-        self.settings_action = menu.addAction(chat.settings_button.text())
-        self.vision_action = menu.addAction(chat.vision.button.text())
+        self.settings_action = menu.addAction('')
+        self.vision_action = menu.addAction('')
         self.photo_action = menu.addAction(chat.pap.checkbox.text())
         self.microphone_action = menu.addAction('')
         self.microphone_action.setCheckable(True)
@@ -229,7 +251,7 @@ class ChatTray(QSystemTrayIcon):
         if avatar_session is not None:
             self.avatar_actions = AvatarTrayActions(menu.addMenu(''),
                 lambda: None if chat._closing else avatar_session(), lambda: chat.language,
-                chat.shortcut_label)
+                chat.shortcut_label, scene_binding=getattr(chat, 'scene_binding', None))
         menu.addSeparator()
         self.startup_action = (StartupTrayAction(menu, self, windows_startup)
                                if windows_startup is not None else None)
@@ -253,8 +275,8 @@ class ChatTray(QSystemTrayIcon):
 
     def refresh(self):
         chat = self.chat
-        self.settings_action.setText(chat.settings_button.text())
-        self.vision_action.setText(chat.vision.button.text())
+        self.settings_action.setText('Settings' if chat.language == 'en' else 'Pengaturan')
+        self.vision_action.setText('Vision monitor' if chat.language == 'en' else 'Monitor penglihatan')
         self.photo_action.setText(chat.pap.checkbox.text())
         self.microphone_action.setText(_action_label(
             'Mute microphone' if chat.language == 'en' else 'Bisukan mikrofon', chat.shortcut_label('microphone')))
