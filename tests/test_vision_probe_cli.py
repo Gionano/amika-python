@@ -1,11 +1,30 @@
 """Vision fixture dispatch cannot start real capture, another route or startup."""
 
+import json
 import sys
 from types import SimpleNamespace
 
 import pytest
 
 from amika import __main__ as launcher
+
+
+def test_vision_probe_exercises_live_sources_without_a_monitor_or_provider(monkeypatch, tmp_path):
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    data = tmp_path / 'vision-fixture'
+    report = data / 'report.json'
+    assert launcher.main(['--vision-probe', '--data-dir', str(data), '--report', str(report)]) == 0
+    result = json.loads(report.read_bytes())
+    assert result['valid'] and all(result['checks'].values())
+    assert result['checks']['source_switches_wait_for_first_frames']
+    assert result['checks']['capture_continues_without_a_monitor_or_provider']
+    assert result['checks']['reopened_monitor_reuses_live_capture_and_previews']
+    assert result['checks']['changed_scene_is_analyzed_while_monitor_closed']
+    assert result['checks']['stopping_analysis_clears_context_and_keeps_local_sources_live']
+    assert result['checks']['explicit_inspection_works_with_analysis_off_and_monitor_closed']
+    assert result['vision_requests'] == 4 and result['owned_workers_stopped']
+    assert result['device_fixture'] and not result['physical_camera_verified']
+    assert not result['physical_screen_verified'] and not result['real_provider_contacted']
 
 
 def test_vision_probe_dispatches_before_normal_startup(monkeypatch, tmp_path):
