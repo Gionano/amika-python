@@ -3,12 +3,14 @@
 import base64
 from collections.abc import Mapping
 from copy import deepcopy
+import time
 import uuid
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QImage
 
-from amika.avatar.render_process import RendererProcess
+from amika.avatar.render_process import PRESENTATION_FIELDS, RendererProcess, _geometry
+from amika.avatar.caption_text import admit_caption
 from amika.avatar.playback_events import MAX_COUNTER, event_to_wire, validate_playback_event
 from amika.avatar.renderer_selection import renderer_selection as validate_renderer_selection
 from amika.avatar.animation_events import (
@@ -27,6 +29,7 @@ class NativeAvatarProxy(QObject):
     expression_applied = Signal(str)
     display_checked = Signal(str, object)
     overlay_configured = Signal(object)
+    placement_changed = Signal(object)
     playback_applied = Signal(int)
     motion_started = Signal(object)
     motion_cancelled = Signal(object)
@@ -61,6 +64,11 @@ class NativeAvatarProxy(QObject):
         self._activation_id = None
         self._activation_frame = 0
         self._shown = False
+        self._presentation = (True, False)
+        self._edit_mode = False
+        self._presentation_request = None
+        self._caption_pending = self._caption_next = None
+        self._caption_after = 0.0
         self._closing = False
         self._failed = False
         self._closed = False
@@ -111,6 +119,8 @@ class NativeAvatarProxy(QObject):
         self._playback_commands.clear()
         self._configure_commands.clear()
         self._motion_commands.clear()
+        self._presentation_request = None
+        self._caption_pending = self._caption_next = None
         self.failed.emit(code)
 
     def _poll(self):
@@ -196,6 +206,19 @@ class NativeAvatarProxy(QObject):
                     options = self._configure_commands.pop(event.payload.get("id"), None)
                     if options is not None and event.payload.get("accepted") is True:
                         self.overlay_configured.emit(deepcopy(options))
+                elif event.kind == "presentation_ack":
+                    pending = self._presentation_request
+                    if pending is not None and event.payload.get("id") == pending[0]:
+                        applied = tuple(event.payload[field] for field in PRESENTATION_FIELDS)
+                        if any(type(value) is not bool for value in applied) or applied != pending[1]:
+                            raise ValueError("Invalid overlay presentation acknowledgment")
+                        self._presentation, self._edit_mode = applied[:2], applied[2]
+                        self._presentation_request = None
+                elif event.kind == "placement_changed" and self._shown:
+                    bounds = _geometry(event.payload["geometry"])
+                    self.placement_changed.emit(bounds)
+                elif event.kind == "caption_ack" and event.payload.get("id") == self._caption_pending:
+                    self._caption_pending = None
                 elif event.kind in ("motion_start_ack", "motion_cancel_ack"):
                     request = self._motion_commands.pop(event.payload.get("id"), None)
                     if request is not None:
@@ -248,6 +271,8 @@ class NativeAvatarProxy(QObject):
                 self.process.cancel()
         if self.process.stopped:
             self._release()
+        else:
+            self._flush_caption()
 
     def _release(self):
         if self._closed:
@@ -410,8 +435,8 @@ class NativeAvatarProxy(QObject):
 
     def probe_display(self, geometry):
         """Explicit diagnostic of this child's framebuffer and owned capture crop."""
-        if (self._closing or self._failed or not self.render_ready or not self._shown
-                or self._display_commands):
+        if (self._closing or self._failed or not self.render_ready or not self.isVisible()
+                or self._display_commands or self.presentation_pending):
             return None
         if (not isinstance(geometry, (tuple, list)) or len(geometry) != 4
                 or any(type(item) is not int for item in geometry)
@@ -435,7 +460,53 @@ class NativeAvatarProxy(QObject):
         return self.grabFramebuffer()
 
     def isVisible(self):
-        return self._shown and not self.process.stopped
+        return self._shown and self._presentation[0] and not self.process.stopped
+
+    @property
+    def presentation(self):
+        """Acknowledged visibility and click-through for the current active child."""
+        if self._shown and self.render_ready and not self._closing and not self.process.stopped:
+            return self._presentation
+        return None
+
+    @property
+    def presentation_pending(self):
+        return self._presentation_request is not None
+
+    @property
+    def edit_mode(self):
+        return self._edit_mode
+
+    def set_presentation(self, *, visible, click_through, edit_mode=None, reset_bounds=False):
+        edit_mode = self._edit_mode if edit_mode is None else edit_mode
+        desired = visible, click_through, edit_mode
+        if (self.presentation is None or self.presentation_pending or self._display_commands
+                or any(type(value) is not bool for value in desired)
+                or type(reset_bounds) is not bool or reset_bounds and not visible):
+            return False
+        identity = uuid.uuid4().hex
+        if not self.process.send({"kind": "presentation", "id": identity,
+                                  **dict(zip(PRESENTATION_FIELDS, desired)), "reset_bounds": reset_bounds}):
+            return False
+        self._presentation_request = identity, desired
+        return True
+
+    def set_caption(self, text):
+        """Retain only the newest visual update while the child acknowledges one."""
+        if self.presentation is None:
+            return False
+        self._caption_next = admit_caption(text)
+        return True
+
+    def _flush_caption(self):
+        text = self._caption_next
+        if (text is None or self._caption_pending is not None or self.presentation is None
+                or self._display_commands or (text and time.monotonic() < self._caption_after)):
+            return
+        identity = uuid.uuid4().hex
+        if self.process.send({"kind": "caption", "id": identity, "text": text}):
+            self._caption_pending, self._caption_next = identity, None
+            self._caption_after = time.monotonic() + .10
 
     def close(self):
         if not self._closing:
@@ -444,6 +515,8 @@ class NativeAvatarProxy(QObject):
             self._playback_commands.clear()
             self._configure_commands.clear()
             self._motion_commands.clear()
+            self._presentation_request = None
+            self._caption_pending = self._caption_next = None
             self._shown = False
             if not self.process.send({"kind": "close"}):
                 self.process.cancel()

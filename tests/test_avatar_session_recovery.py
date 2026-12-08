@@ -48,6 +48,7 @@ class Proxy(QObject):
     failed = Signal(str)
     closed = Signal()
     lease_released = Signal(object)
+    placement_changed = Signal(object)
 
     def __init__(self, lease, **unused):
         super().__init__()
@@ -139,6 +140,39 @@ def active(fixture, path="explicit/private/selected.model3.json"):
     owner.acknowledge()
     assert session.window is owner
     return owner, generation, lease
+
+
+def test_saved_placement_gates_first_activation_and_ignores_retired_drags(fixture, tmp_path, monkeypatch):
+    from amika.desktop.avatar_placement import read_placement, save_placements
+    from amika.ui import avatar_placement
+
+    _, candidates, *_ = fixture
+    path = tmp_path / "avatar-placement.json"
+    primary, missing = 'a' * 64, 'b' * 64
+    save_placements(path, {primary: (70, 80, 420, 620), missing: (15, 40, 420, 620)})
+    factory = avatar_placement.AvatarPlacement
+    monkeypatch.setattr(avatar_placement, 'AvatarPlacement', lambda path, parent: factory(
+        path, parent, inventory=lambda: ({primary: (0, 40, 1200, 900)}, primary)))
+    session = avatar_loader.AvatarSession('unused', loader_factory=Loader, placement_path=path)
+    try:
+        session.load('first')
+        current, _ = prepared(session, candidates)
+        current.ready.emit()
+        assert not current.activation_requests
+        session._placement._read.result(timeout=3)
+        session._placement._poll()
+        assert current.activation_requests == [[70, 120, 420, 620]]
+        current.acknowledge()
+        assert read_placement(path)[0] == missing
+        session.load('second')
+        candidate, _ = prepared(session, candidates)
+        candidate.ready.emit()
+        candidate.acknowledge()
+        current.placement_changed.emit([505, 100, 420, 620])
+        candidate.placement_changed.emit([280, 160, 420, 620])
+    finally:
+        assert session.shutdown()
+    assert read_placement(path) == (primary, {primary: [280, 120, 420, 620], missing: [15, 40, 420, 620]})
 
 
 def complete_restart(fixture):

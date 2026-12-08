@@ -1,7 +1,7 @@
 # OpenAmika renderer reference audit
 
 Read-only inspection: **2026-11-14 (Asia/Jakarta)**. Reference:
-`D:/OpenAmika`. No application or reference module was run/imported, no
+`<openamika-ref>`. No application or reference module was run/imported, no
 dependencies were installed, and no reference files or Git state were changed.
 Settings, credentials, existing user state and model assets were not inspected.
 Only this audit document was added to the Python repository.
@@ -51,8 +51,8 @@ Files were read as bytes/text only. No JavaScript was executed.
 
 | File | Size | SHA256 |
 | --- | --- | --- |
-| `D:/OpenAmika/ui/vendor/cubism4.min.js` | 119,922 bytes | `af1267e6d52759b245766c578d905bfa025b532d5c3cc727c370957c4409e21b` |
-| `D:/OpenAmika/ui/vendor/live2dcubismcore.min.js` | 207,155 bytes | `25ae938cb4fe282ce189b357bcc97e603d1e1f7ec78bf04150d401c23cdc792f` |
+| `<openamika-ref>/ui/vendor/cubism4.min.js` | 119,922 bytes | `af1267e6d52759b245766c578d905bfa025b532d5c3cc727c370957c4409e21b` |
+| `<openamika-ref>/ui/vendor/live2dcubismcore.min.js` | 207,155 bytes | `25ae938cb4fe282ce189b357bcc97e603d1e1f7ec78bf04150d401c23cdc792f` |
 
 Method-name/declaration observations establish static availability in those
 JavaScript files. They do not establish a callable native ABI, public top-level
@@ -90,7 +90,7 @@ commands/events, explicit application paths, DPAPI and PySide6 UI instead.
 
 ## Licensing and accepted implementation boundary
 
-`D:/OpenAmika/THIRD_PARTY_NOTICES.md:10-17` distinguishes MIT Pixi/wrapper code
+`<openamika-ref>/THIRD_PARTY_NOTICES.md:10-17` distinguishes MIT Pixi/wrapper code
 from **proprietary Cubism Core for Web** and points to Live2D's Core and SDK
 release terms. OpenAmika's MIT application license does not grant blanket rights
 over Core, avatars, voices or art. This audit copied no SDK/model assets and

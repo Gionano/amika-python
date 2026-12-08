@@ -66,7 +66,7 @@ public/animationBanks/witch/motions/relaxed-glance.motion3.json,reusable data; d
 public/animationBanks/witch/motions/sideways-peek.motion3.json,reusable data; distribution audit required,assets/manifest.json,not imported,c5dad2dad598470d613fa2756cdb635ff1349f82712639f8e894a00ae6a804e0
 public/animationBanks/witch/motions/small-head-turn.motion3.json,reusable data; distribution audit required,assets/manifest.json,not imported,07375bf05d504c6dd1d036b393ff3d41fae21667ce55263fb061ba12eb6220bf
 public/animationBanks/witch/motions/small-sideways-tilt.motion3.json,reusable data; distribution audit required,assets/manifest.json,not imported,b2e2f161283fe5ebd5563030120f973c62998180e1e714048607ee153bfc8b85
-scripts/checkPrivacy.js,Python port,src/amika/diagnostics/check_privacy.py,pending,2a72297a90adc47ed709e9d83c71ff80b7d5a9ea51f1e646ceb98dbab6581da4
+scripts/checkPrivacy.js,Python port,scripts/check_privacy.py,Python port with counts-only committable-file scan and doc placeholder redaction; regression tests pass,2a72297a90adc47ed709e9d83c71ff80b7d5a9ea51f1e646ceb98dbab6581da4
 scripts/runTests.js,Python port,src/amika/diagnostics/run_tests.py,pending,17874cd134cc74841dba975ba303ec8dd1ab89c5ff633ce72679b85dffc70259
 server/_historyLatencyProbe.js,Python port,src/amika/conversation/_history_latency_probe.py,pending,2b0f1c83bf68a8c749c118d966ed9badef39ab708b5ca1ec45f0114a596afb57
 server/_timingProbe.js,Python port,src/amika/conversation/_timing_probe.py,pending,6c5989149d9572d111c9d6d54e48a6682c2d14ad88917801236621bf464be4d7
@@ -243,7 +243,7 @@ server/visionMonitorPresence.js,Python port,src/amika/vision/vision_monitor_pres
 server/visionRouting.js,Python port,src/amika/vision/vision_routing.py,"native bounded intent/source routing, saved router slot/deadline/cancellation and local fallback ported",f84f3b165ee79c2da2164886c0d4cd7c823fb9aeaa667f6cb9d92979bd052b66
 server/voiceConfig.js,Python port,src/amika/audio/voice_config.py,pending,2469f35182ba0e8f9c9707e6c80936c78e2152422bd2f7f823feff6e2be89246
 setup/cli.js,Python port,src/amika/__main__.py; src/amika/ui/setup_window.py,native setup and explicit --chat saved-settings startup plus --settings-probe entrypoints implemented; managed-engine setup CLI port pending,ba4782e6903c751832ee6abaa8d4b80f6a9f395b6ae325f00014a3ba17df0b3a
-setup/doctor.js,Python port,src/amika/setup/doctor.py,pending,7bcb7a30ce469742f3b4a24bc326a9c562619c71fdd8d14a0f6ee275faa28f17
+setup/doctor.js,Python port,src/amika/setup/doctor.py,offline read-only setup/engine doctor implemented with --setup-doctor and --verify-hashes CLI; source/frozen checks and tests pass,7bcb7a30ce469742f3b4a24bc326a9c562619c71fdd8d14a0f6ee275faa28f17
 setup/hardware.js,Python port,src/amika/setup/engine_hardware.py,native bounded offline hardware/disk review with exact process cleanup; physical GPU acceptance separate,052f3de9fd783df03695c697ac328f08c70ecb45a6defb922f330619da1011e2
 setup/hash.js,Python port,src/amika/setup/hash.py,pending,a91a52af4f0a000a5124206fca079ea413c741eba6ca94e4e1cecb2c82e7353b
 setup/install.js,Python port,src/amika/setup/engine_download.py; src/amika/setup/engine_archive.py; src/amika/setup/engine_store.py; src/amika/setup/engine_install.py,native bounded resumable hash-verified downloads and ZIP-derived receipts/recovery; 7z complete runtime provenance and real optional installation acceptance pending,64d9ec34a3bcc585abc148da66b099879a632bc9c567c73c37221d046280b155

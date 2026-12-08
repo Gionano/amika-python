@@ -4,7 +4,8 @@ from copy import deepcopy
 
 from .schema import (IMAGE_PATH_FIELDS, PREFERENCE_FIELDS, SLOT_NAMES, SettingsError,
                      bounded, endpoint, identifier, object_fields, validate_document,
-                     validate_images, validate_preferences, validate_profile, validate_slot)
+                     validate_images, validate_preferences, validate_profile, validate_slot,
+                     validate_vision)
 from .secrets import validate_secret_values
 from amika.setup.progress import STEP_NAMES
 
@@ -51,6 +52,8 @@ def validate_form(step, values):
         allowed.add('ui')
     if step in ('pap', 'memory'):
         allowed.add('images' if step == 'pap' else 'memory')
+    if step == 'vision':
+        allowed.add('vision')
     object_fields(values, allowed)
     checked = deepcopy(bounded(values))
     if 'ui' in checked:
@@ -62,6 +65,8 @@ def validate_form(step, values):
         validate_preferences(checked['preferences'])
     if 'images' in checked:
         validate_images(checked['images'])
+    if 'vision' in checked:
+        validate_vision(checked['vision'])
     if 'memory' in checked:
         candidate = {'schemaVersion': 1, 'profiles': {}, 'slots': {},
                      'ui': {'language': 'id'}, 'memory': checked['memory']}
@@ -185,7 +190,7 @@ def _step_configured(step, document):
 def apply_form(step, values, document, records):
     """Apply an admitted sparse form inside the settings writer transaction."""
     from .service import resolve_slot
-    for section in ('ui', 'preferences', 'images', 'memory'):
+    for section in ('ui', 'preferences', 'images', 'memory', 'vision'):
         if section in values:
             current = deepcopy(document.get(section, {}))
             current.update(deepcopy(values[section]))

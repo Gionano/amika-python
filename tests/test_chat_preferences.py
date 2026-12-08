@@ -331,8 +331,8 @@ def photo_document(paths, version):
 
 def test_saved_photo_selection_is_lazy_and_newest_configuration_waits_cleanup(chats, app, monkeypatch):
     monkeypatch.setattr(QSystemTrayIcon, 'isSystemTrayAvailable', lambda: True)
-    window = chats.make(settings_document=photo_document(chats.paths, 1), show_photo_tray=True)
-    action = window.pap.tray_action
+    window = chats.make(settings_document=photo_document(chats.paths, 1), show_tray=True)
+    action = window.tray.photo_action
     assert action.isEnabled() and action.text() == window.pap.checkbox.text()
     previous = chats.photos[0]
     operation, selection, _ = previous.requests[0]
@@ -454,6 +454,94 @@ def test_settings_window_saves_and_retains_closed_owner_until_cleanup(chats):
     owner.clean = True
     assert window.shutdown()
     assert not window._settings_owners
+
+
+def test_tray_settings_and_vision_share_admission_and_cleanup(chats, monkeypatch):
+    monkeypatch.setattr(QSystemTrayIcon, 'isSystemTrayAvailable', lambda: True)
+    quit_requests = []
+    monkeypatch.setattr(QApplication, 'quit', lambda: quit_requests.append(True))
+    window = chats.make(settings_window_factory=SettingsDialog, show_tray=True)
+    tray = window.tray
+    assert [action.text() for action in tray.contextMenu().actions() if not action.isSeparator()] == [
+        'Settings', 'Vision monitor', 'Photos / PAP', 'Mute microphone', 'Exit']
+
+    loader = SettingsLoader(window.paths)
+    chats.loaders.append(loader)
+    assert window.load_saved_settings(lambda paths: loader)
+    assert not tray.settings_action.isEnabled() and not tray.vision_action.isEnabled()
+    tray.settings_action.trigger()
+    tray.vision_action.trigger()
+    assert window.settings_window is None and window.vision.session is None
+    initial = document()
+    initial['ui']['language'] = 'id'
+    loader.future.set_result({'document': initial})
+    loader.clean = True
+    window._poll()
+    assert tray.settings_action.text() == 'Pengaturan' and tray.settings_action.isEnabled()
+    assert tray.vision_action.text() == 'Monitor penglihatan' and not tray.vision_action.isEnabled()
+    assert tray.exit_action.text() == 'Keluar'
+
+    tray.settings_action.trigger()
+    settings = window.settings_window
+    assert settings.isVisible()
+    settings.showMinimized()
+    tray.settings_action.trigger()
+    assert window._settings_owners == [settings] and not settings.isMinimized()
+    settings.saved.emit(document(2, visionEnabled=True, screenCaptureAllowed=True))
+    assert tray.vision_action.isEnabled()
+    tray.vision_action.trigger()
+    monitor, = window.vision.monitors
+    assert monitor.isVisible() and monitor.permitted('screen') and not monitor.permitted('webcam')
+    assert not chats.captures and not chats.registry_calls
+    monitor.controls['screen']['enabled'].setChecked(True)
+    monitor.session.tick()
+    capture, = chats.captures
+
+    settings.clean = True
+    tray.exit_action.trigger()
+    assert len(quit_requests) == 1 and settings.closed and monitor.closed
+    assert not tray.isVisible() and not tray.exit_action.isEnabled()
+    assert capture.cancelled
+    capture.stop()
+    assert window.shutdown() and not window._worker._thread.is_alive()
+
+
+def test_mute_tray_action_and_shortcut_share_capture_gate(chats, monkeypatch):
+    monkeypatch.setattr(QSystemTrayIcon, 'isSystemTrayAvailable', lambda: True)
+    commands = {}
+    closed = []
+    shortcut = SimpleNamespace(label=lambda key: 'Ctrl+Alt+Shift+M', close=lambda: closed.append(True))
+
+    def register(app, callbacks, *, data_root):
+        assert data_root == chats.paths.root
+        commands.update(callbacks)
+        return shortcut
+
+    monkeypatch.setattr('amika.desktop.shortcuts.register_desktop_shortcuts', register)
+    window = chats.make(show_tray=True)
+    tray = window.tray
+    microphone = window.voice_input
+    assert tray.microphone_action.text().endswith('\tCtrl+Alt+Shift+M')
+    microphone.checkbox.setChecked(True)
+    assert microphone.start()
+    capture = chats.microphones[-1]
+    commands['microphone']()
+    assert window.microphone_muted and tray.microphone_action.isChecked() and capture.cancels == 1
+    assert microphone.checkbox.isChecked() and not microphone.start()
+    capture.result, capture.stopped = (False, 'capture_cancelled'), True
+    window._poll()
+    window.hearing.checkbox.setChecked(True)
+    window._poll()
+    assert not window.hearing.enabled and not chats.listeners
+    tray.microphone_action.trigger()
+    window._poll()
+    listener, = chats.listeners
+    assert not window.microphone_muted and window.hearing.enabled
+    commands['microphone']()
+    assert window.microphone_muted and listener.cancels == 1
+    assert window.hearing.checkbox.isChecked() and not chats.registry_calls
+    listener.result, listener.stopped = (False, 'capture_cancelled'), True
+    assert window.shutdown() and closed == [True]
 
 
 def test_explicit_startup_load_blocks_work_and_waits_for_loader_cleanup(chats):

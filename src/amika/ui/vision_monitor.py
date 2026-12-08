@@ -3,26 +3,27 @@
 from uuid import uuid4
 import weakref
 
-from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer
+from PySide6.QtCore import QBuffer, QIODevice, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QImageReader, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout,
                               QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
-from amika.desktop.capture import set_capture_exclusion
-from amika.vision.camera_inventory import CameraInventoryWorker
+from amika.desktop.capture import MAX_DIMENSION, set_capture_exclusion
+from amika.vision.camera_inventory import CameraInventoryWorker, camera_fingerprint
+from amika.vision.contracts import MAX_IMAGE_BYTES, MAX_JPEG_HEIGHT, MAX_JPEG_WIDTH
 from amika.vision.session import VisionSession
 
 
 def _preview(image):
     """Read dimensions before allocating a bounded GUI preview."""
-    if type(image) is not bytes or not 1 <= len(image) <= 8 * 1024 * 1024:
+    if type(image) is not bytes or not 1 <= len(image) <= MAX_IMAGE_BYTES:
         return None
     buffer = QBuffer()
     buffer.setData(image)
     buffer.open(QIODevice.OpenModeFlag.ReadOnly)
     reader = QImageReader(buffer, b'jpeg')
     size = reader.size()
-    if not 1 <= size.width() <= 1280 or not 1 <= size.height() <= 720:
+    if not 1 <= size.width() <= MAX_JPEG_WIDTH or not 1 <= size.height() <= MAX_JPEG_HEIGHT:
         return None
     decoded = reader.read()
     return None if decoded.isNull() else QPixmap.fromImage(decoded)
@@ -57,10 +58,10 @@ class VisionMonitor(QWidget):
         screen = QGroupBox('Screen' if language == 'en' else 'Layar')
         screen_layout = QGridLayout(screen)
         self.region = []
-        for column, (label, default, minimum, maximum) in enumerate((
-                ('Left', 0, -32768, 32767), ('Top', 0, -32768, 32767),
-                ('Width', 1280, 1, 4096), ('Height', 720, 1, 4096))):
+        labels = ('Left', 'Top', 'Width', 'Height') if language == 'en' else ('Kiri', 'Atas', 'Lebar', 'Tinggi')
+        for column, (label, default) in enumerate(zip(labels, session.default_screen_region)):
             spin = QSpinBox()
+            minimum, maximum = (-(1 << 31), (1 << 31) - 1) if column < 2 else (1, MAX_DIMENSION)
             spin.setRange(minimum, maximum)
             spin.setValue(default)
             self.region.append(spin)
@@ -71,6 +72,7 @@ class VisionMonitor(QWidget):
         camera = QGroupBox('Camera' if language == 'en' else 'Kamera')
         camera_layout = QGridLayout(camera)
         self.cameras = QComboBox()
+        self.cameras.setPlaceholderText('Choose a camera' if language == 'en' else 'Pilih kamera')
         self.refresh_cameras = QPushButton('Choose camera' if language == 'en' else 'Pilih kamera')
         self.refresh_cameras.clicked.connect(self._cameras)
         camera_layout.addWidget(self.cameras, 0, 0, 1, 3)
@@ -139,6 +141,9 @@ class VisionMonitor(QWidget):
     def _toggle(self, source, enabled):
         if self.closed or enabled and not self.permitted(source):
             return
+        if enabled and not self._selection_ready(source):
+            self.refresh()
+            return
         if not self.session.set_source(source, enabled, self.selection(source)):
             self.controls[source]['enabled'].blockSignals(True)
             self.controls[source]['enabled'].setChecked(False)
@@ -153,6 +158,11 @@ class VisionMonitor(QWidget):
         self.session.cancel_inspection(source)
         if self.controls[source]['enabled'].isChecked():
             self.session.set_source(source, True, self.selection(source))
+        if source == 'webcam':
+            self.refresh()
+
+    def _selection_ready(self, source):
+        return source != 'webcam' or (self.inventory is None and self.selection(source) is not None)
 
     def _cameras(self):
         # Enumeration is explicit metadata discovery; it does not start a camera.
@@ -163,6 +173,10 @@ class VisionMonitor(QWidget):
             self.controls['webcam']['enabled'].setChecked(False)
         self.refresh_cameras.setEnabled(False)
         self.inventory = CameraInventoryWorker(self.camera_inventory)
+        with QSignalBlocker(self.cameras):
+            self.cameras.clear()
+        self.cameras.setPlaceholderText('Looking for cameras…' if self.language == 'en' else 'Mencari kamera…')
+        self.refresh()
 
     @property
     def settled(self):
@@ -173,14 +187,31 @@ class VisionMonitor(QWidget):
             result = self.inventory.result
             self.inventory = None
             if not self.closed and self.permitted('webcam'):
-                self.cameras.clear()
-                if result is not None and result[0] is True:
-                    for label, identity in result[1]:
-                        self.cameras.addItem(label, identity)
+                self._show_camera_inventory(result)
                 self.refresh_cameras.setEnabled(True)
 
+    def _show_camera_inventory(self, result):
+        english = self.language == 'en'
+        preferred = self.session.preferred_camera_fingerprint
+        with QSignalBlocker(self.cameras):
+            self.cameras.clear()
+            if result is None or result[0] is not True:
+                placeholder = 'Camera discovery failed' if english else 'Pencarian kamera gagal'
+            else:
+                index = -1 if preferred else 0
+                for position, (label, identity) in enumerate(result[1]):
+                    self.cameras.addItem(label, identity)
+                    if preferred and camera_fingerprint(identity) == preferred:
+                        index = position
+                if preferred and index < 0:
+                    placeholder = 'Preferred camera unavailable' if english else 'Kamera pilihan tidak tersedia'
+                else:
+                    placeholder = 'No cameras found' if english else 'Tidak ada kamera ditemukan'
+                self.cameras.setCurrentIndex(index)
+            self.cameras.setPlaceholderText(placeholder)
+
     def inspect(self, source):
-        if self.closed or not self.permitted(source):
+        if self.closed or not self.permitted(source) or not self._selection_ready(source):
             return None
         identity = self.session.inspect(source, self.selection(source),
             question=self.question.text(), monitor_id=self.identity)
@@ -228,8 +259,9 @@ class VisionMonitor(QWidget):
             control.blockSignals(True)
             control.setChecked(slot['selection'] is not None)
             control.blockSignals(False)
-            control.setEnabled(not self.session.halted and permitted)
-            self.controls[name]['inspect'].setEnabled(not self.session.halted and permitted)
+            ready = not self.session.halted and permitted and self._selection_ready(name)
+            control.setEnabled(ready)
+            self.controls[name]['inspect'].setEnabled(ready)
             status = ('cleanup' if self.session.halted else 'failed' if slot['error']
                       else state.snapshot()['freshness'])
             messages = {'cleanup': 'Capture cleanup needs attention. Close Amika and retry.',
@@ -310,6 +342,11 @@ class VisionControl:
         for monitor in self.monitors:
             monitor.tick()
 
+    def configure(self, document):
+        session = self.session
+        if session is not None and not session.closed:
+            session.configure(document.get('vision', {}))
+
     def set_permissions(self, enabled, screen, camera):
         if not all(type(value) is bool for value in (enabled, screen, camera)):
             raise ValueError('Invalid capture permissions.')
@@ -337,10 +374,12 @@ class VisionControl:
             return None
         session = self.session
         if session is None or session.closed and session.settled:
+            policy = self.window.automation.policy
             session = self.session_factory(self.registry_factory)
-            session.set_allowed_sources(getattr(self.window.automation.policy,
-                                                '_native_allowed_sources', self._allowed_sources))
-            self.window.automation.policy.vision_session = session
+            document = getattr(policy, '_settings_document', None) or {}
+            session.configure(document.get('vision', {}))
+            session.set_allowed_sources(getattr(policy, '_native_allowed_sources', self._allowed_sources))
+            policy.vision_session = session
         if session.closed or session.halted:
             return None
         for monitor in tuple(self.monitors):

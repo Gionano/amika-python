@@ -3,16 +3,18 @@
 from copy import deepcopy
 import json
 
-from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
-                              QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
-                              QVBoxLayout, QWidget)
+from PySide6.QtCore import QObject, QSignalBlocker, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+                              QGroupBox, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+                              QSpinBox, QVBoxLayout, QWidget)
 
+from amika.desktop.capture import MAX_DIMENSION
 from amika.providers.registry import CAPABILITIES, SLOT_CAPABILITIES
 from amika.providers.adapters import deep_merge
 from amika.settings.schema import (ADAPTER_NAMES, FOLLOW_LLM_SLOTS, SETTINGS_LIMIT,
-                                   SLOT_NAMES, SettingsError, endpoint, identifier,
-                                   validate_profile, validate_slot)
+                                   SLOT_NAMES, VISION_ANALYSIS_FIELDS, VISION_IMAGE_FIELDS,
+                                   SettingsError, endpoint, identifier, validate_profile,
+                                   validate_slot, vision_options)
 
 
 STEP_PREFERENCES = {
@@ -39,6 +41,17 @@ PREFERENCE_LABELS = {
     'screenCaptureAllowed': ('Allow screen capture when requested', 'Izinkan tangkapan layar saat diminta'),
     'cameraCaptureAllowed': ('Allow camera capture when requested', 'Izinkan tangkapan kamera saat diminta'),
 }
+VISION_CONTROL_LABELS = {
+    'minInferenceIntervalMs': ('Minimum time between analyses (ms)', 'Jeda minimum antar analisis (ms)'),
+    'freshnessMs': ('Maximum image age (ms)', 'Usia maksimum gambar (ms)'),
+    'screenChangeThreshold': ('Screen change threshold', 'Ambang perubahan layar'),
+    'webcamChangeThreshold': ('Camera change threshold', 'Ambang perubahan kamera'),
+    'screenMaxWidth': ('Maximum screen image width (px)', 'Lebar maksimum gambar layar (px)'),
+    'screenJpegQuality': ('Screen JPEG quality (%)', 'Kualitas JPEG layar (%)'),
+    'webcamJpegQuality': ('Camera JPEG quality (%)', 'Kualitas JPEG kamera (%)'),
+}
+VISION_CONTROL_STEPS = {'minInferenceIntervalMs': 500, 'freshnessMs': 1000,
+                        'screenMaxWidth': 160, 'screenJpegQuality': 5, 'webcamJpegQuality': 5}
 SLOT_LABELS = {
     'llm': ('Chat', 'Obrolan'), 'surface': ('Surface reply', 'Balasan permukaan'),
     'reflection': ('Reflection', 'Refleksi'), 'router': ('Conversation router', 'Perute percakapan'),
@@ -336,6 +349,8 @@ class FormWidget(QWidget):
             layout.addWidget(label)
         if step == 'pap':
             self._build_pap(layout)
+        if step == 'vision':
+            self._build_vision(layout)
         if step == 'memory':
             self.managed_embedding = QCheckBox(_text(language, 'Use managed embedding when installed',
                                                      'Gunakan embedding terkelola setelah terpasang'))
@@ -407,6 +422,8 @@ class FormWidget(QWidget):
                             pair = _TRANSLATIONS.get(widget.itemText(index))
                             if pair:
                                 widget.setItemText(index, _text(language, *pair))
+            if self.step == 'vision':
+                self._populate_camera_choices(self.preferred_camera.currentData())
         finally:
             self._loading = loading
 
@@ -415,6 +432,84 @@ class FormWidget(QWidget):
             self.revision += 1
             self._dirty = True
             self.changed.emit(self.revision)
+
+    def _build_vision(self, layout):
+        camera_form = QFormLayout()
+        self._camera_choices = None
+        self.preferred_camera = QComboBox()
+        self.preferred_camera.currentIndexChanged.connect(self._edited)
+        self.find_cameras = QPushButton(_text(self.language, 'Find cameras', 'Cari kamera'))
+        self.camera_status = QLabel()
+        self.camera_status.setWordWrap(True)
+        camera_form.addRow(_text(self.language, 'Preferred camera', 'Kamera pilihan'), self.preferred_camera)
+        camera_form.addRow(self.find_cameras)
+        camera_form.addRow(self.camera_status)
+        layout.addLayout(camera_form)
+
+        region_group = QGroupBox(_text(self.language, 'Default screen region (physical pixels)',
+                                      'Area layar bawaan (piksel fisik)'))
+        region_form = QFormLayout(region_group)
+        self.screen_region = []
+        for index, label in enumerate((('Left', 'Kiri'), ('Top', 'Atas'),
+                                       ('Width', 'Lebar'), ('Height', 'Tinggi'))):
+            spin = QSpinBox()
+            minimum, maximum = (-(1 << 31), (1 << 31) - 1) if index < 2 else (1, MAX_DIMENSION)
+            spin.setRange(minimum, maximum)
+            spin.valueChanged.connect(self._edited)
+            self.screen_region.append(spin)
+            region_form.addRow(_text(self.language, *label), spin)
+        layout.addWidget(region_group)
+
+        self.vision_controls = {}
+        self._build_vision_controls(layout, ('Continuous analysis', 'Analisis berkelanjutan'),
+                                    VISION_ANALYSIS_FIELDS)
+        self._build_vision_controls(layout, ('Image size and quality', 'Ukuran dan kualitas gambar'),
+                                    VISION_IMAGE_FIELDS)
+
+    def _populate_camera_choices(self, preferred):
+        combo = self.preferred_camera
+        with QSignalBlocker(combo):
+            combo.clear()
+            combo.addItem(_text(self.language, 'No preferred camera', 'Tanpa kamera pilihan'))
+            for label, fingerprint in self._camera_choices or ():
+                combo.addItem(label, fingerprint)
+            if preferred is None:
+                return
+            index = combo.findData(preferred)
+            if index < 0:
+                label = (('Saved camera', 'Kamera tersimpan') if self._camera_choices is None else
+                         ('Preferred camera unavailable', 'Kamera pilihan tidak tersedia'))
+                combo.addItem(_text(self.language, *label), preferred)
+                index = combo.count() - 1
+            combo.setCurrentIndex(index)
+
+    def set_camera_choices(self, choices):
+        self._camera_choices = choices
+        self._populate_camera_choices(self.preferred_camera.currentData())
+        if choices is None:
+            self.camera_status.setText(_text(self.language, 'Camera discovery failed. Try again.',
+                                             'Pencarian kamera gagal. Coba lagi.'))
+        elif not choices:
+            self.camera_status.setText(_text(self.language, 'No cameras found.', 'Tidak ada kamera ditemukan.'))
+        else:
+            self.camera_status.clear()
+
+    def _build_vision_controls(self, layout, title, fields):
+        group = QGroupBox(_text(self.language, *title))
+        form = QFormLayout(group)
+        for key, (default, low, high) in fields.items():
+            if type(default) is float:
+                spin = QDoubleSpinBox()
+                spin.setDecimals(1)
+                spin.setSingleStep(0.5)
+            else:
+                spin = QSpinBox()
+                spin.setSingleStep(VISION_CONTROL_STEPS[key])
+            spin.setRange(low, high)
+            spin.valueChanged.connect(self._edited)
+            self.vision_controls[key] = spin
+            form.addRow(_text(self.language, *VISION_CONTROL_LABELS[key]), spin)
+        layout.addWidget(group)
 
     def _build_pap(self, layout):
         self.provider = QComboBox()
@@ -505,6 +600,13 @@ class FormWidget(QWidget):
                 for key, widget in self.files.items():
                     widget.setText(images.get(key, ''))
                 self.cloud_account.setText(images.get('cloud', {}).get('accountId', ''))
+            elif self.step == 'vision':
+                options = vision_options(document.get('vision', {}))
+                self._populate_camera_choices(options['cameraFingerprint'])
+                for widget, value in zip(self.screen_region, options['screenRegion']):
+                    widget.setValue(value)
+                for key, widget in self.vision_controls.items():
+                    widget.setValue(options[key] if isinstance(widget, QDoubleSpinBox) else int(options[key]))
             elif self.step == 'memory':
                 self.managed_embedding.setChecked(document.get('memory', {}).get('managedEmbedding', False))
                 self.embedding_device.setCurrentIndex(max(0, self.embedding_device.findData(document.get('memory', {}).get('embeddingDevice', 'auto'))))
@@ -542,6 +644,12 @@ class FormWidget(QWidget):
             if token or self.delete_cloud_token.isChecked():
                 result['secrets'] = {'pap-cloudflare': {'origin': 'https://api.cloudflare.com',
                     **({'values': {'apiKey': token}} if token else {'delete': True})}}
+        elif self.step == 'vision':
+            result['vision'] = {'screenRegion': [widget.value() for widget in self.screen_region],
+                                **{key: widget.value() for key, widget in self.vision_controls.items()}}
+            preferred = self.preferred_camera.currentData()
+            if preferred is not None or 'cameraFingerprint' in self._document.get('vision', {}):
+                result['vision']['cameraFingerprint'] = preferred
         elif self.step == 'memory':
             memory = deepcopy(self._document.get('memory', {}))
             memory.update({'managedEmbedding': self.managed_embedding.isChecked(), 'embeddingDevice': self.embedding_device.currentData()})
@@ -576,9 +684,9 @@ class FormWidget(QWidget):
 class SettingsForms(QObject):
     """Holder whose selective reload never replaces another form's unsaved draft."""
 
-    def __init__(self, parent=None, language='en'):
+    def __init__(self, parent=None, language='en', *, steps=STEP_PREFERENCES):
         super().__init__(parent)
-        self.forms = {step: FormWidget(step, parent, language) for step in STEP_PREFERENCES}
+        self.forms = {step: FormWidget(step, parent, language) for step in steps}
 
     def form(self, step):
         return self.forms[step]

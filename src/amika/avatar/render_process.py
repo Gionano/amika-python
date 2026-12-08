@@ -27,6 +27,7 @@ MAX_PACKET = 4 * 1024 * 1024
 MAX_PNG = 2 * 1024 * 1024
 MAX_WIDTH, MAX_HEIGHT = 512, 768
 MAX_CONTROL = 16
+PRESENTATION_FIELDS = ("visible", "click_through", "edit_mode")
 HEARTBEAT_TIMEOUT = 3.0
 FAILURES = frozenset({"cancelled", "timeout", "heartbeat_timeout", "worker_crash",
     "worker_protocol", "worker_failed", "invalid_snapshot", "native_render_failed",
@@ -193,6 +194,15 @@ def _identifier(value):
     return value
 
 
+def _geometry(value):
+    if (not isinstance(value, (list, tuple)) or len(value) != 4
+            or any(type(item) is not int for item in value)
+            or any(abs(item) > 100000 for item in value[:2])
+            or any(not 64 <= item <= 2048 for item in value[2:])):
+        raise RenderWireError()
+    return list(value)
+
+
 def _command(data):
     if type(data) is not dict or not {"kind", "id"} <= data.keys():
         raise RenderWireError()
@@ -202,13 +212,7 @@ def _command(data):
     if kind in ("activate", "probe_display"):
         allowed.add("geometry")
         if "geometry" in data:
-            geometry = data["geometry"]
-            if (not isinstance(geometry, (list, tuple)) or len(geometry) != 4
-                    or any(type(item) is not int for item in geometry)
-                    or any(abs(item) > 100000 for item in geometry[:2])
-                    or any(not 64 <= item <= 2048 for item in geometry[2:])):
-                raise RenderWireError()
-            result["geometry"] = list(geometry)
+            result["geometry"] = _geometry(data["geometry"])
         elif kind == "probe_display":
             raise RenderWireError()
     elif kind == "expression":
@@ -231,6 +235,24 @@ def _command(data):
     elif kind == "configure":
         allowed.add("options")
         result["options"] = _overlay_options(data.get("options"))
+    elif kind == "caption":
+        from .caption_text import admit_caption
+        allowed.add("text")
+        try:
+            result["text"] = admit_caption(data.get("text"))
+        except ValueError:
+            raise RenderWireError() from None
+    elif kind == "presentation":
+        allowed.update(PRESENTATION_FIELDS)
+        for field in PRESENTATION_FIELDS:
+            if type(data.get(field)) is not bool:
+                raise RenderWireError()
+            result[field] = data[field]
+        if "reset_bounds" in data:
+            allowed.add("reset_bounds")
+            if type(data["reset_bounds"]) is not bool or data["reset_bounds"] and not data["visible"]:
+                raise RenderWireError()
+            result["reset_bounds"] = data["reset_bounds"]
     elif kind in ("motion_start", "motion_cancel"):
         from .animation_events import AnimationWireError, motion_cancel_options, motion_start_options
         try:
@@ -463,6 +485,19 @@ def _event(data, token):
         if kind == "playback_ack" and (type(payload["sequence"]) is not int
                 or not 1 <= payload["sequence"] <= 0x7fffffff):
             raise RenderWireError()
+    elif kind == "presentation_ack":
+        if (set(payload) != {"id", *PRESENTATION_FIELDS}
+                or any(type(payload[key]) is not bool for key in PRESENTATION_FIELDS)):
+            raise RenderWireError()
+        _identifier(payload["id"])
+    elif kind == "caption_ack":
+        if set(payload) != {"id"}:
+            raise RenderWireError()
+        _identifier(payload["id"])
+    elif kind == "placement_changed":
+        if set(payload) != {"geometry"}:
+            raise RenderWireError()
+        payload = {"geometry": _geometry(payload["geometry"])}
     elif kind in ("motion_start_ack", "motion_cancel_ack"):
         from .animation_events import AnimationWireError, motion_ack
         try:
@@ -647,7 +682,8 @@ class RendererProcess:
                 or getattr(self, "_terminal_observed", False)
                 or any(event.kind in ("closed", "failed") for event in events)):
             events = tuple(event for event in events if event.kind not in (
-                "ready", "activated", "motion_start_ack", "motion_cancel_ack", "animation_events"))
+                "ready", "activated", "motion_start_ack", "motion_cancel_ack", "animation_events",
+                "presentation_ack", "caption_ack", "placement_changed"))
         return events
 
     def cancel(self):
@@ -751,10 +787,14 @@ class RendererProcess:
                         identity = command["id"]
                         if identity in pending:
                             raise RenderWireError()
-                        context = (command["event"]["sequence"] if command["kind"] == "playback"
-                            else {key: command[key] for key in ("model_session", "track", "generation")
-                                if key in command} if command["kind"] in ("motion_start", "motion_cancel")
-                            else None)
+                        context = None
+                        if command["kind"] == "playback":
+                            context = command["event"]["sequence"]
+                        elif command["kind"] in ("motion_start", "motion_cancel"):
+                            context = {key: command[key] for key in ("model_session", "track", "generation")
+                                       if key in command}
+                        elif command["kind"] == "presentation":
+                            context = tuple(command[field] for field in PRESENTATION_FIELDS)
                         pending[identity] = (command["kind"], now + min(5, timeout), context)
                         stream.outgoing.append(_encode({"token": self.token, "command": command}))
                 for data in stream.pump(parent):
@@ -791,7 +831,7 @@ class RendererProcess:
                         ready = True
                     elif event.kind in ("activated", "expression_ack", "configure_ack",
                                         "playback_ack", "display_ack", "motion_start_ack",
-                                        "motion_cancel_ack") or (
+                                        "motion_cancel_ack", "presentation_ack", "caption_ack") or (
                             event.kind == "snapshot" and "id" in event.payload):
                         identity = event.payload["id"]
                         expected = {"activated": "activate", "expression_ack": "expression",
@@ -799,11 +839,18 @@ class RendererProcess:
                                     "display_ack": "probe_display",
                                     "motion_start_ack": "motion_start",
                                     "motion_cancel_ack": "motion_cancel",
+                                    "presentation_ack": "presentation",
+                                    "caption_ack": "caption",
                                     "snapshot": "snapshot"}[event.kind]
                         request = pending.pop(identity, None)
                         if request is None or request[0] != expected or not ready:
                             raise RenderWireError()
                         if event.kind == "playback_ack" and event.payload["sequence"] != request[2]:
+                            raise RenderWireError()
+                        if event.kind == "presentation_ack" and (not active or request[2] !=
+                                tuple(event.payload[field] for field in PRESENTATION_FIELDS)):
+                            raise RenderWireError()
+                        if event.kind == "caption_ack" and not active:
                             raise RenderWireError()
                         if event.kind == "activated":
                             active = True
@@ -826,6 +873,8 @@ class RendererProcess:
                             raise RenderWireError()
                         event_sequence = event.payload["sequence"]
                         event_generation = event.payload["frame_generation"]
+                    elif event.kind == "placement_changed" and not active:
+                        raise RenderWireError()
                     self._publish(event)
                 if stream.eof and not stream.incoming:
                     if final is None:
@@ -998,6 +1047,19 @@ def _snapshot_alpha(image):
     return {"zero": zero, "opaque": opaque, "partial": int(alpha.size) - zero - opaque}
 
 
+def _apply_presentation(overlay, visible, click_through, edit_mode):
+    from PySide6.QtCore import Qt
+
+    editing = visible and edit_mode
+    overlay.set_edit_mode(editing)
+    transparent = not visible or click_through and not editing
+    overlay.setWindowOpacity(1 if visible else 0)
+    # Apply the platform flag on the existing QWindow. Changing QWidget flags
+    # can hide or recreate the native window and invalidate its GL context.
+    overlay.windowHandle().setFlag(Qt.WindowType.WindowTransparentForInput, transparent)
+    overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, transparent)
+
+
 def _run_renderer(channel, token):
     """Spawn entry: every Qt, image codec, SDK and OpenGL import occurs here."""
     transport, overlay, display_check = None, None, None
@@ -1016,7 +1078,7 @@ def _run_renderer(channel, token):
         if not isinstance(lease, SnapshotLease) or not lease.manifest_json:
             raise RenderWireError("invalid_snapshot")
         transport = _ChildTransport(channel, token)
-        pin_context = pin_snapshot(lease)
+        pin_context = pin_snapshot(lease, writable_ancestors=True)
         try:
             pin_context.__enter__()
         except OSError:
@@ -1065,15 +1127,15 @@ def _run_renderer(channel, token):
             state = {"ready": False, "active": False, "activation": None,
                      "report_at": 0.0, "image_at": 0.0, "finishing": False,
                      "context_probe_host": None, "display_id": None,
-                     "activation_acknowledged": False}
+                     "activation_acknowledged": False, "visible": False}
             from .animation_events import ActiveAnimationRelay
             animation_relay = ActiveAnimationRelay(model_session)
 
             def report():
                 value = {key: value for key, value in overlay.report().items() if key in REPORT_KEYS}
+                visible = state["visible"] and overlay.isVisible()
                 value.update(logical_position=[overlay.x(), overlay.y()],
-                             renderer_hidden=not state["active"],
-                             renderer_visible=state["active"] and overlay.isVisible())
+                             renderer_hidden=not visible, renderer_visible=visible)
                 return value
 
             def image_snapshot():
@@ -1118,6 +1180,18 @@ def _run_renderer(channel, token):
 
             overlay.failed.connect(renderer_failed)
             overlay.closed.connect(lambda: finish())
+
+            def placement_changed():
+                if not state["finishing"] and state["activation_acknowledged"] and state["visible"]:
+                    geometry = [overlay.x(), overlay.y(), overlay.width(), overlay.height()]
+                    try:
+                        bounds = _geometry(geometry)
+                    except RenderWireError:
+                        return
+                    transport.emit("placement_changed", {"geometry": bounds})
+
+            if hasattr(overlay, "drag_finished"):
+                overlay.drag_finished.connect(placement_changed)
 
             def animation_events(payload):
                 if state["finishing"] or transport.failed.is_set():
@@ -1170,10 +1244,24 @@ def _run_renderer(channel, token):
                             state["activation"] = (identity, overlay.frame_count)
                             state["active"] = True
                             state["activation_acknowledged"] = False
-                            overlay.setWindowOpacity(1)
-                            overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
+                            _apply_presentation(overlay, True, False, False)
+                            state["visible"] = True
                             overlay.raise_()
                             overlay.update()
+                        elif kind == "presentation":
+                            if not state["activation_acknowledged"]:
+                                raise RenderWireError("command_failed")
+                            applied = {field: command[field] for field in PRESENTATION_FIELDS}
+                            _apply_presentation(overlay, **applied)
+                            state["visible"] = applied["visible"]
+                            if command.get("reset_bounds"):
+                                overlay.reset_bounds()
+                            transport.emit("presentation_ack", {"id": identity, **applied})
+                        elif kind == "caption":
+                            if not state["activation_acknowledged"]:
+                                raise RenderWireError("command_failed")
+                            overlay.set_caption(command["text"])
+                            transport.emit("caption_ack", {"id": identity})
                         elif kind == "expression":
                             accepted = True
                             try:

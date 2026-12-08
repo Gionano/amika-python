@@ -43,6 +43,7 @@ class HandsFree(QObject):
     @property
     def enabled(self):
         return (self.checkbox.isChecked() and self.window.voice_input.checkbox.isChecked()
+            and not getattr(self.window, 'microphone_muted', False)
             and not getattr(self.window, '_settings_waiting', False)
             and not self.closed and not self.halted and not self.failed and not self.window._halted)
 

@@ -418,6 +418,53 @@ def test_optional_skip_disables_only_its_feature_and_saves_checkpoint(windows):
 
 
 @pytest.mark.parametrize('kind', ['dialog', 'wizard'])
+def test_vision_options_save_and_reopen_in_native_forms(windows, kind):
+    window = windows(kind)
+    form = select(window, 'vision') if kind == 'dialog' else window.optional_forms.form('vision')
+    runtime = window.runtime if kind == 'dialog' else window.settings_runtime
+    poll = window.tick if kind == 'dialog' else window._poll_settings
+    cameras = (('Camera A', 'a1' * 32), ('Camera B', 'b2' * 32))
+    assert [operation for operation, _, _ in runtime.calls] == ['load']
+    form.find_cameras.click()
+    assert runtime.calls[-1][:2] == ('discover_cameras', None)
+    assert not form.find_cameras.isEnabled()
+    runtime.complete(cameras)
+    poll()
+    assert form.preferred_camera.currentData() is None and not form.dirty
+    form.preferred_camera.setCurrentIndex(form.preferred_camera.findData(cameras[1][1]))
+    form.screen_region[0].setValue(-1920)
+    form.screen_region[2].setValue(640)
+    form.vision_controls['minInferenceIntervalMs'].setValue(6500)
+    form.vision_controls['webcamJpegQuality'].setValue(60)
+    if kind == 'dialog':
+        window.save_selected()
+    else:
+        window._save_optional('vision', advance=False)
+    operation, payload, _ = runtime.calls[-1]
+    assert operation == 'save' and payload['step'] == 'vision'
+    options = payload['values']['vision']
+    assert options['screenRegion'] == [-1920, 0, 640, 720]
+    assert options['minInferenceIntervalMs'] == 6500 and options['webcamJpegQuality'] == 60
+    assert options['cameraFingerprint'] == cameras[1][1]
+    saved = snapshot(1, completed=('vision',))
+    saved['document']['vision'] = options
+    runtime.complete(saved)
+    poll()
+    reopened = windows(kind, value=saved)
+    form = select(reopened, 'vision') if kind == 'dialog' else reopened.optional_forms.form('vision')
+    assert form.values()['vision'] == options and not form.dirty
+    assert form.preferred_camera.count() == 2
+    runtime = reopened.runtime if kind == 'dialog' else reopened.settings_runtime
+    assert [operation for operation, _, _ in runtime.calls] == ['load']
+    form.find_cameras.click()
+    runtime.complete(cameras[::-1])
+    reopened.tick() if kind == 'dialog' else reopened._poll_settings()
+    assert form.preferred_camera.currentText() == 'Camera B' and not form.dirty
+    form.preferred_camera.setCurrentIndex(0)
+    assert form.values()['vision']['cameraFingerprint'] is None and form.dirty
+
+
+@pytest.mark.parametrize('kind', ['dialog', 'wizard'])
 def test_explicit_optional_provider_test_carries_form_and_version(windows, kind):
     window = windows(kind, value=snapshot(7))
     if kind == 'dialog':

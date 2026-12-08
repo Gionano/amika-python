@@ -10,8 +10,10 @@ from PySide6.QtWidgets import QApplication
 
 from amika.conversation.proactive import ProactiveConversation
 from amika.core.paths import AppPaths
+from amika.settings.schema import empty_settings
 from amika.ui.chat_window import ChatWindow
 from amika.ui.vision_monitor import VisionMonitor, _preview
+from amika.vision.camera_inventory import camera_fingerprint
 from amika.vision.session import VisionSession
 from test_vision_session import Capture, Clock, until
 from test_vision_capture_service import Registry, jpeg
@@ -71,6 +73,51 @@ def test_chat_and_monitor_opening_are_lazy(chats, app):
     assert 'unavailable' in monitor.affinity_label.text()
 
 
+def test_saved_region_and_analysis_apply_after_retirement_with_capture_off(chats, app):
+    make, captures, inventories, registries, clocks = chats
+    window = make()
+    initial = empty_settings()
+    initial.update(preferences={'visionEnabled': True, 'screenCaptureAllowed': True, 'cameraCaptureAllowed': True},
+                   vision={'screenRegion': [-1920, 120, 320, 200]})
+    assert window.apply_settings(initial)
+    monitor = window.vision.open()
+    assert monitor.selection('screen') == (-1920, 120, 320, 200)
+    assert not captures and not inventories and not registries
+    monitor.controls['screen']['enabled'].setChecked(True)
+    session = monitor.session
+    session.tick()
+    assert captures[0].kwargs['selection'] == (-1920, 120, 320, 200)
+
+    saved = {**initial, 'version': 1, 'vision': {'screenRegion': [-1800, 0, 640, 360],
+        'freshnessMs': 2500, 'minInferenceIntervalMs': 6500, 'screenChangeThreshold': 6.5,
+        'webcamChangeThreshold': 7.5, 'screenMaxWidth': 800, 'screenJpegQuality': 65,
+        'webcamJpegQuality': 50}}
+    assert window.apply_settings(saved)
+    assert captures[0].cancelled and monitor.closed and window.vision.open() is None
+    assert session.sources['screen'].freshness_ms == 5000
+    captures[0].stop()
+    until(app, session, lambda: window._settings_pending is None)
+    assert session.sources['screen'].min_inference_interval_ms == 6500
+    assert session.sources['screen'].change_threshold == 6.5
+    assert session.sources['webcam'].change_threshold == 7.5
+    reopened = window.vision.open()
+    assert reopened.selection('screen') == (-1800, 0, 640, 360)
+    assert not any(control['enabled'].isChecked() for control in reopened.controls.values())
+    assert len(captures) == 1 and not inventories and not registries
+    reopened.controls['screen']['enabled'].setChecked(True)
+    session.tick()
+    assert captures[1].kwargs['selection'] == (-1800, 0, 640, 360)
+    assert (captures[1].kwargs['jpeg_width'], captures[1].kwargs['jpeg_quality']) == (800, 65)
+    frame = captures[1].emit()
+    clocks[0].now += 2500
+    assert session.sources['screen'].is_fresh(frame)
+    clocks[0].now += 1
+    assert not session.sources['screen'].is_fresh(frame)
+    assert session.inspect('webcam', b'fixture-camera') is not None
+    session.tick()
+    assert (captures[2].kwargs['jpeg_width'], captures[2].kwargs['jpeg_quality']) == (1280, 50)
+
+
 def test_camera_enumeration_is_explicit_and_does_not_capture(chats):
     make, captures, inventories, registries, _ = chats
     monitor = make().vision.open()
@@ -82,6 +129,44 @@ def test_camera_enumeration_is_explicit_and_does_not_capture(chats):
     monitor.controls['webcam']['enabled'].setChecked(True)
     monitor.session.tick()
     assert captures[0].kwargs['selection'] == b'fixture-camera'
+
+
+@pytest.mark.parametrize('present', [True, False])
+def test_monitor_resolves_saved_camera_only_on_explicit_discovery(chats, app, present):
+    make, captures, inventories, registries, _ = chats
+    window = make()
+    preferred = b'preferred-fixture'
+    settings = empty_settings()
+    settings['ui']['language'] = 'en'
+    settings.update(preferences={'visionEnabled': True, 'cameraCaptureAllowed': True},
+                    vision={'cameraFingerprint': camera_fingerprint(preferred)})
+    assert window.apply_settings(settings)
+    monitor = window.vision.open()
+
+    def inventory():
+        inventories.append(True)
+        return (('Camera', b'different-fixture'), ('Camera', preferred)) if present else (
+            ('Camera', b'different-fixture'),)
+
+    monitor.camera_inventory = inventory
+    camera = monitor.controls['webcam']
+    assert not inventories and monitor.cameras.count() == 0 and not camera['inspect'].isEnabled()
+    monitor._cameras()
+    until(app, monitor.session, lambda: monitor.inventory is None)
+    monitor.refresh()
+    assert inventories == [True] and not captures and not registries
+    assert not camera['enabled'].isChecked()
+    if present:
+        assert monitor.selection('webcam') == preferred
+    else:
+        assert monitor.selection('webcam') is None and 'unavailable' in monitor.cameras.placeholderText()
+        assert not camera['inspect'].isEnabled() and monitor.inspect('webcam') is None
+        assert not camera['enabled'].isEnabled()
+        monitor.cameras.setCurrentIndex(0)
+    assert camera['enabled'].isEnabled()
+    camera['enabled'].setChecked(True)
+    monitor.session.tick()
+    assert captures[0].kwargs['selection'] == (preferred if present else b'different-fixture')
 
 
 def test_two_chat_monitors_share_selection_and_one_capture_owner(chats):
@@ -188,8 +273,9 @@ def test_selection_changes_cancel_temporary_inspection_while_continuous_is_off(c
     make, captures, _, registries, _ = chats
     monitor = make().vision.open()
     if source == 'webcam':
-        monitor.cameras.addItem('Camera A', b'camera-a')
-        monitor.cameras.addItem('Camera B', b'camera-b')
+        monitor.camera_inventory = lambda: (('Camera A', b'camera-a'), ('Camera B', b'camera-b'))
+        monitor._cameras()
+        until(QApplication.instance(), monitor.session, lambda: monitor.inventory is None)
     identity = monitor.inspect(source)
     monitor.session.tick()
     owner = captures[-1]

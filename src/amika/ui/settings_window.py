@@ -124,6 +124,8 @@ class SettingsWindow(QDialog):
         self.runtime = (runtime_factory or settings_runtime)(paths)
         self.document = empty_settings()
         self.forms = SettingsForms(self, language=language)
+        self.vision_form = self.forms.form('vision')
+        self.vision_form.find_cameras.clicked.connect(self._discover_cameras)
         self.avatar_form = AvatarSettingsForm(self, language=language)
         self.forms.forms = {'language': LanguageForm(self, language), 'avatar': self.avatar_form,
                             **self.forms.forms}
@@ -282,6 +284,7 @@ class SettingsWindow(QDialog):
         recovering_avatar = (avatar and self._pending is None and self._avatar_pending is None
                              and not getattr(self.avatar_runtime, 'work_pending', self.avatar_runtime.busy))
         self.retry_button.setEnabled(not self._closing and (not self.busy or recovering_avatar))
+        self.vision_form.find_cameras.setEnabled(self.ready and not self.busy)
         self.avatar_form.set_busy(self._closing or self.busy)
 
     def _form_changed(self, step):
@@ -313,6 +316,11 @@ class SettingsWindow(QDialog):
                          'revision': form.revision, 'initial': initial}
         self._buttons()
         return True
+
+    def _discover_cameras(self):
+        if self.ready and not self.busy and self.selected_step() == 'vision':
+            if self._submit('discover_cameras', None):
+                self.vision_form.camera_status.clear()
 
     def save_selected(self):
         if not self.ready:
@@ -386,6 +394,10 @@ class SettingsWindow(QDialog):
                 if (not self._closing and current and not request.get('invalidated')
                         and self.selected_step() == request['step']):
                     self.status.setText(provider_test_text(value, self.language))
+                return
+            if request['operation'] == 'discover_cameras':
+                if not self._closing:
+                    form.set_camera_choices(value)
                 return
             document = validate_document(value['document'], persisted=True)
             if document['version'] < self.document['version']:

@@ -4,13 +4,9 @@ from PySide6.QtCore import QByteArray, QBuffer, QIODevice, Qt
 from PySide6.QtGui import QImage
 
 from amika.desktop.capture import DesktopCrop
-from .contracts import VisionSignature
-
-
-MAX_IMAGE_BYTES = 8 * 1024 * 1024
-MAX_DIMENSION = 4096
-MAX_PIXELS = 4 * 1024 * 1024
-SIGNATURE_SIZES = {'screen': (128, 72), 'webcam': (64, 48)}
+from .contracts import (DEFAULT_JPEG_QUALITY, MAX_DIMENSION, MAX_IMAGE_BYTES, MAX_JPEG_HEIGHT,
+                        MAX_JPEG_QUALITY, MAX_JPEG_WIDTH, MAX_PIXELS, MIN_JPEG_QUALITY,
+                        MIN_JPEG_WIDTH, SIGNATURE_SIZES, VisionSignature)
 
 
 def image_dimensions(width, height):
@@ -86,10 +82,63 @@ def _qimage(raw):
     return image.convertToFormat(QImage.Format.Format_RGB888)
 
 
-def encode_image(raw, source):
+def camera_image(frame):
+    """Convert a bounded native frame without Qt's NV12 conversion pool."""
+    from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
+
+    width, height = image_dimensions(frame.width(), frame.height())
+    surface = frame.surfaceFormat()
+    space = QVideoFrameFormat.ColorSpace
+    colorspaces = {space.ColorSpace_Undefined: None,
+                   space.ColorSpace_BT601: 'ITU601', space.ColorSpace_BT709: 'ITU709'}
+    if (frame.pixelFormat() != QVideoFrameFormat.PixelFormat.Format_NV12
+            or frame.handleType() != QVideoFrame.HandleType.NoHandle
+            or surface.colorSpace() not in colorspaces):
+        return frame.toImage()
+
+    # Qt's NV12 toImage() starts a private GUI thread pool on Windows. On
+    # affected systems the pool can hang in Qt teardown after capture stops.
+    from av import VideoFrame
+    from av.video.reformatter import VideoReformatter
+
+    nv12 = VideoFrame(width, height, 'nv12')
+    if not frame.map(QVideoFrame.MapMode.ReadOnly):
+        raise ValueError('Camera pixels could not be mapped')
+    try:
+        if frame.planeCount() != 2:
+            raise ValueError('NV12 camera frames require two planes')
+        for index, plane in enumerate(nv12.planes):
+            row_bytes = plane.width * (2 if index else 1)
+            stride = frame.bytesPerLine(index)
+            source = memoryview(frame.bits(index))
+            if stride < row_bytes or source.nbytes < (plane.height - 1) * stride + row_bytes:
+                raise ValueError('Invalid NV12 camera plane')
+            target = memoryview(plane)
+            for row in range(plane.height):
+                start = row * plane.line_size
+                target[start:start + row_bytes] = source[row * stride:row * stride + row_bytes]
+    finally:
+        frame.unmap()
+    color_range = QVideoFrameFormat.ColorRange
+    ranges = {color_range.ColorRange_Video: 'MPEG', color_range.ColorRange_Full: 'JPEG'}
+    rgb = VideoReformatter().reformat(nv12, format='rgb24',
+        src_colorspace=colorspaces[surface.colorSpace()],
+        src_color_range=ranges.get(surface.colorRange()), dst_color_range='JPEG')
+    plane = rgb.planes[0]
+    return QImage(bytes(plane), width, height, plane.line_size, QImage.Format.Format_RGB888).copy()
+
+
+def validate_jpeg_options(max_width, quality):
+    if (type(max_width) is not int or not MIN_JPEG_WIDTH <= max_width <= MAX_JPEG_WIDTH
+            or type(quality) is not int or not MIN_JPEG_QUALITY <= quality <= MAX_JPEG_QUALITY):
+        raise ValueError('JPEG width or quality exceeds the supported range')
+
+
+def encode_image(raw, source, *, max_width=MAX_JPEG_WIDTH, quality=DEFAULT_JPEG_QUALITY):
     """Encode one bounded capture on its native owner thread; create no files."""
     if type(source) is not str or source not in SIGNATURE_SIZES:
         raise ValueError('Choose the screen or webcam source')
+    validate_jpeg_options(max_width, quality)
     image = _qimage(raw)
     width, height = SIGNATURE_SIZES[source]
     scaled = image.scaled(width, height, Qt.AspectRatioMode.IgnoreAspectRatio,
@@ -103,17 +152,15 @@ def encode_image(raw, source):
             luma[y * width + x] = (pixels[offset] * 77 + pixels[offset + 1] * 150
                                    + pixels[offset + 2] * 29 + 128) // 256
     signature = VisionSignature(1, width, height, bytes(luma))
-    preview = image.scaled(1280, 720, Qt.AspectRatioMode.KeepAspectRatio,
-                           Qt.TransformationMode.SmoothTransformation)
-    # Avoid scaling small images up just to encode a larger duplicate.
-    if image.width() <= 1280 and image.height() <= 720:
-        preview = image
+    if image.width() > max_width or image.height() > MAX_JPEG_HEIGHT:
+        image = image.scaled(max_width, MAX_JPEG_HEIGHT, Qt.AspectRatioMode.KeepAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
     data = QByteArray()
     buffer = QBuffer(data)
     if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
         raise ValueError('JPEG buffer is unavailable')
     try:
-        if not preview.save(buffer, 'JPEG', 80):
+        if not image.save(buffer, 'JPEG', quality):
             raise ValueError('Capture cannot be encoded as JPEG')
     finally:
         buffer.close()

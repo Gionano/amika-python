@@ -350,7 +350,12 @@ def test_synthetic_archive_to_parent_child_receipt_with_mocked_identity_and_impo
                 "HUGGING_FACE_HUB_TOKEN", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY",
                 "HF_HUB_DISABLE_IMPLICIT_TOKEN", "TOKENIZERS_PARALLELISM", "DO_NOT_TRACK",
                 "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"}
-            keys.update(key for key in os.environ if key.upper().endswith(("_TOKEN", "_API_KEY", "_PASSWORD")))
+            keys.update(
+                key for key in os.environ
+                if key.upper().endswith("_KEY")
+                or any(m in key.upper() for m in ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL", "API_KEY", "ACCESS_KEY"))
+                or key.upper().startswith(("PYTHON", "_PYTHON"))
+            )
             for key in keys:
                 child.setenv(key, "")
             for key, value in command.environment.items():
@@ -379,8 +384,12 @@ def test_synthetic_archive_to_parent_child_receipt_with_mocked_identity_and_impo
         return CommandResult(0, bootstrap._canonical(result), b"")
     monkeypatch.setattr(bootstrap, "run_owned_command", runner)
     try:
-        receipt = bootstrap.verify_environment(contract, components, inputs, environment_root=materialization.root,
-            work_root=tmp_path / "work", system_root=system)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            receipt = pool.submit(
+                bootstrap.verify_environment, contract, components, inputs,
+                environment_root=materialization.root, work_root=tmp_path / "work", system_root=system,
+            ).result()
         assert receipt.recipe_digest == recipe.digest and receipt.interpreter_verified and not receipt.activated
         assert len(checks) == 1 and not (tmp_path / "work/engine_verify.py").exists()
         assert (tmp_path / "work/request.json").is_file()

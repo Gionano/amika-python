@@ -28,7 +28,7 @@ Deliver one native Windows application: **`Amika Setup.exe` → Penyiapan Amika 
 ## Implementation order
 
 1. **Record the migration baseline.**  
-   Create a parity checklist mapping every authored module to its Python replacement, reusable data, or retired platform infrastructure. Use current code and pending edits as the behavior reference. Record historical ComfyUI test failures separately. Update the [migration document](<C:/Users/Lenovo/Desktop/All Projects/my waipu/docs/windowsPythonMigration.md>) as milestones pass.
+   Create a parity checklist mapping every authored module to its Python replacement, reusable data, or retired platform infrastructure. Use current code and pending edits as the behavior reference. Record historical ComfyUI test failures separately. Update `../my waipu/docs/windowsPythonMigration.md` as milestones pass.
 
 2. **Prove native rendering and audio first.**  
    Evaluate `live2d-py` against the actual required parameter, drawable, expression, motion, physics, matrix, and framebuffer hooks. Test the explicitly selected Witch model in a transparent Qt overlay, including clipping, alpha, staged reload/recovery, DPI, capture exclusion, and packaged startup. A binding that cannot preserve the evaluation order blocks the renderer port until suitable binding support is obtained.  

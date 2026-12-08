@@ -50,6 +50,39 @@ def test_legacy_document_defaults_stay_unmodified():
     assert form_preferences(original)['voiceEnabled'] is False
 
 
+def test_vision_capture_options_survive_reopen_sparse_save_and_skip(service):
+    options = {'screenRegion': [-1920, 0, 1280, 720], 'minInferenceIntervalMs': 3500,
+               'freshnessMs': 3000, 'screenChangeThreshold': 4.5, 'webcamChangeThreshold': 6,
+               'screenMaxWidth': 960, 'screenJpegQuality': 65, 'webcamJpegQuality': 60,
+               'cameraFingerprint': 'a2' * 32}
+    saved = service.save_form('vision', {'vision': options}, 0)
+    reopened = SettingsService(service.paths, secret_store=service.secrets)
+    assert reopened.read()['vision'] == options and reopened.export()['vision'] == options
+    saved = reopened.save_form('vision', {'vision': {'freshnessMs': 4000}}, saved['version'])
+    saved = reopened.save_form('vision', {'preferences': {'visionEnabled': False}}, saved['version'])
+    assert saved['vision'] == {**options, 'freshnessMs': 4000}
+    with pytest.raises(SettingsError):
+        reopened.save_form('vision', {'vision': {'freshnessMs': 2000}}, 0)
+    assert reopened.read() == saved
+    cleared = reopened.save_form('vision', {'vision': {'cameraFingerprint': None}}, saved['version'])
+    assert cleared['vision'] == {**saved['vision'], 'cameraFingerprint': None}
+
+
+@pytest.mark.parametrize('options', [
+    {'screenRegion': [False, 0, 64, 48]}, {'screenRegion': [0, 0, 4096, 4096]},
+    {'screenRegion': [2**31 - 1, 0, 64, 48]}, {'minInferenceIntervalMs': 2000.5},
+    {'freshnessMs': 999}, {'screenChangeThreshold': 10**500},
+    {'webcamChangeThreshold': 5.25}, {'cameraCaptureAllowed': True},
+    {'screenMaxWidth': 1920}, {'screenJpegQuality': 29}, {'webcamJpegQuality': True},
+    {'cameraFingerprint': 'raw-camera-id'}, {'cameraFingerprint': 'A' * 64},
+    {'cameraFingerprint': False}, {'cameraId': 'raw-camera-id'},
+])
+def test_vision_options_require_valid_bounds_and_keep_privacy_separate(service, options):
+    with pytest.raises(SettingsError):
+        service.save_form('vision', {'vision': options}, 0)
+    assert service.read() == empty_settings()
+
+
 def test_optional_form_atomically_preserves_other_forms_and_language(service):
     first = service.save_form('chat', chat_values('chat-private-fixture'), 0)
     voice = {

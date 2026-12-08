@@ -1,7 +1,7 @@
 # Reference native rendering and audio contracts
 
 Read-only source audit: 2026-11-13. Reference root:
-`C:/Users/Lenovo/Desktop/All Projects/my waipu`.
+`../my waipu`.
 No reference application, test runner, dependency installation, or Git mutation
 was performed. The observations below describe source behavior; they do not
 establish native visual parity or physical audio acceptance.

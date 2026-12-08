@@ -4,11 +4,11 @@ import math
 from pathlib import Path
 import time
 
-from PySide6.QtCore import QPoint, QSignalBlocker, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QPolygon
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMenu, QPushButton, QSystemTrayIcon, QVBoxLayout)
+    QPushButton, QVBoxLayout)
 
 from amika.pap.contracts import PapError
 
@@ -18,34 +18,12 @@ def _runtime(paths, registry_factory):
     return PapRuntime(paths, registry_factory)
 
 
-def _tray_icon():
-    """Draw the Amika crystal at native notification-area sizes."""
-    icon = QIcon()
-    for size in (16, 24, 32, 48):
-        pixmap = QPixmap(size, size)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.scale(size / 16, size / 16)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor('#286eb4'))
-        painter.drawEllipse(1, 1, 14, 14)
-        painter.setBrush(QColor('#5fcdff'))
-        painter.drawPolygon(QPolygon([QPoint(8, 1), QPoint(15, 8), QPoint(8, 15), QPoint(1, 8)]))
-        painter.setBrush(QColor('#d2f5ff'))
-        painter.drawPolygon(QPolygon([QPoint(8, 4), QPoint(12, 8), QPoint(8, 12), QPoint(4, 8)]))
-        painter.end()
-        icon.addPixmap(pixmap)
-    return icon
-
-
 class PapControl:
     def __init__(self, chat, *, runtime_factory=None):
         self.window = chat
         self._factory = runtime_factory or _runtime
         self.runtime = None
         self.dialog = None
-        self.tray = self.tray_action = None
         self._pending = []
         self._snapshot_future = None
         self._next_snapshot = 0.
@@ -67,19 +45,6 @@ class PapControl:
 
     def text(self, english, indonesian):
         return english if self.window.language == 'en' else indonesian
-
-    def show_tray(self):
-        if self.closed or self.tray is not None or not QSystemTrayIcon.isSystemTrayAvailable():
-            return
-        self.tray = QSystemTrayIcon(_tray_icon(), self.window)
-        self.tray.setToolTip('Amika')
-        menu = QMenu(self.window)
-        self.tray_action = menu.addAction(self.checkbox.text())
-        self.tray_action.triggered.connect(self.open_dialog)
-        menu.aboutToShow.connect(self._update_tray_action)
-        self.tray.setContextMenu(menu)
-        self._update_tray_action()
-        self.tray.show()
 
     @staticmethod
     def selection_from_settings(document):
@@ -133,18 +98,12 @@ class PapControl:
     def _buttons(self):
         self.checkbox.setEnabled(not self.closed and not self.halted and not self._retiring)
         self.button.setEnabled(self._can_open_dialog)
-        self._update_tray_action()
         if self.dialog is not None:
             self.dialog.update_buttons()
 
     @property
     def _can_open_dialog(self):
         return self.enabled and not self._retiring
-
-    def _update_tray_action(self):
-        if self.tray_action is not None:
-            self.tray_action.setText(self.checkbox.text())
-            self.tray_action.setEnabled(self._can_open_dialog)
 
     def _unchecked(self):
         old = self.checkbox.blockSignals(True)
@@ -324,9 +283,6 @@ class PapControl:
     def close(self):
         if not self.closed:
             self.closed = True
-            if self.tray is not None:
-                self.tray.hide()
-                self.tray.contextMenu().hide()
             self._unchecked()
             self._retire()
             if self.dialog is not None:

@@ -395,6 +395,25 @@ def test_windows_reparse_node_is_rejected_before_file_operations(tmp_path, monke
     assert events[-1] == ("close", 101)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory sharing primitive")
+def test_renderer_ancestry_pin_allows_atomic_settings_updates_without_moving_directories(tmp_path):
+    from amika.core.files import atomic_write
+
+    data = tmp_path / "data"
+    cache = data / "cache" / "avatar-prepared"
+    cache.mkdir(parents=True)
+    progress = data / "setup-progress.json"
+    atomic_write(progress, b"old")
+    with implementation._pin_cache(cache, writable_ancestors=True):
+        atomic_write(progress, b"new")
+        for directory in (data, cache):
+            moved = directory.with_name(directory.name + "-moved")
+            with pytest.raises(OSError) as denied:
+                directory.rename(moved)
+            assert denied.value.winerror == 32
+    assert progress.read_bytes() == b"new"
+
+
 def test_cache_creation_pins_all_existing_ancestors_before_mkdir(tmp_path, monkeypatch):
     root = tmp_path / "cache"
     active, events = [], []

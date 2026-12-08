@@ -123,11 +123,12 @@ def configure(window, selection, app):
 def test_photo_tray_reuses_dialog_without_work_and_closes_with_chat(chat, monkeypatch):
     monkeypatch.setattr(QSystemTrayIcon, 'isSystemTrayAvailable', lambda: True)
     runtime = RuntimeOwner()
-    window = chat(show_photo_tray=True, pap_runtime_factory=lambda *_: runtime)
+    window = chat(show_tray=True, pap_runtime_factory=lambda *_: runtime)
     control = window.pap
-    tray, action = control.tray, control.tray_action
+    tray = window.tray
+    action = tray.photo_action
     assert tray.isVisible() and not tray.icon().isNull()
-    assert tray.contextMenu().actions() == [action]
+    assert action in tray.contextMenu().actions()
     assert action.text() == 'Photos / PAP' and not action.isEnabled()
     action.trigger()
     assert control.runtime is None and control.dialog is None
@@ -152,8 +153,8 @@ def test_photo_tray_reuses_dialog_without_work_and_closes_with_chat(chat, monkey
 
 def test_photo_button_remains_available_without_system_tray(chat, monkeypatch):
     monkeypatch.setattr(QSystemTrayIcon, 'isSystemTrayAvailable', lambda: False)
-    window = chat(show_photo_tray=True, pap_runtime_factory=lambda *_: RuntimeOwner())
-    assert window.pap.tray is None and window.pap.tray_action is None
+    window = chat(show_tray=True, pap_runtime_factory=lambda *_: RuntimeOwner())
+    assert window.tray is None
     window.pap.checkbox.setChecked(True)
     window.pap.button.click()
     assert window.pap.dialog is not None and window.pap.dialog.isVisible()

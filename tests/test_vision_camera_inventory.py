@@ -40,3 +40,9 @@ def test_invalid_metadata_is_not_published(value):
     owner = CameraInventoryWorker(lambda: value)
     owner._thread.join(1)
     assert owner.stopped and owner.result == (False, 'unavailable')
+
+
+def test_only_cameras_with_an_unambiguous_native_identity_are_offered():
+    owner = CameraInventoryWorker(lambda: (('Camera A', b'a'), ('Camera B', b'a'), ('Camera C', b'c')))
+    owner._thread.join(1)
+    assert owner.stopped and owner.result == (True, (('Camera C', b'c'),))

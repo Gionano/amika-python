@@ -1,15 +1,20 @@
 import os
+from threading import get_ident
 import time
 from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QObject, Signal, QEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QWizard
 
 from amika.core.paths import AppPaths
 from amika.avatar.file_worker import AvatarFileResult
+from amika.avatar.selection_store import read_avatar_settings
 from amika.settings.schema import SettingsError
+from amika.settings.service import SettingsService
+from amika.setup.progress import STEP_NAMES, SetupProgress
+from amika.ui.settings_forms import FormWidget
 from amika.ui.setup_window import SetupWindow
 from test_setup_avatar_settings import ManualAvatarRuntime, avatar_snapshot
 
@@ -131,15 +136,158 @@ def test_setup_opens_one_lazy_chat_owner_and_shuts_it_down(window, qt_applicatio
     window._open_chat()
     owner = window.chat_window
     assert owner is not None and owner.active_turn is None
-    tray = owner.pap.tray
-    assert tray is not None and tray.isVisible() and not owner.pap.tray_action.isEnabled()
+    tray = owner.tray
+    assert tray is not None and tray.isVisible() and not tray.photo_action.isEnabled()
     assert not window.paths.secrets_file.exists()
     window._open_chat()
     assert window.chat_window is owner and window._chat_owners == [owner]
-    assert owner.pap.tray is tray
+    assert owner.tray is tray
+    window.show()
+    quit_requests = []
+    monkeypatch.setattr(QApplication, 'quit', lambda: quit_requests.append(True))
+    tray.exit_action.trigger()
+    assert len(quit_requests) == 1 and window._closing and owner._closing
     assert window.shutdown_avatar_loading()
     assert not tray.isVisible()
     assert owner._worker_closed and not owner._worker._thread.is_alive()
+
+
+def test_setup_tray_tracks_only_the_active_witch_renderer(window, qt_application, monkeypatch):
+    monkeypatch.setattr(QSystemTrayIcon, 'isSystemTrayAvailable', lambda: True)
+    bindings = {}
+    monkeypatch.setattr('amika.desktop.shortcuts.register_desktop_shortcuts',
+                        lambda app, handlers, *, data_root: bindings.update(handlers))
+    configure_chat(window)
+    save_chat(window, qt_application)
+    window._open_chat()
+    tray = window.chat_window.tray
+    actions = tray.avatar_actions
+    assert not actions.visibility.isEnabled() and not actions.click_through.isEnabled()
+
+    class Overlay:
+        presentation = (True, False)
+        presentation_pending = False
+        edit_mode = False
+        reset_requests = 0
+
+        def set_presentation(self, *, visible, click_through, edit_mode=None, reset_bounds=False):
+            self.presentation = (visible, click_through)
+            if edit_mode is not None:
+                self.edit_mode = edit_mode
+            self.reset_requests += int(reset_bounds)
+
+    active = Overlay()
+    session = SimpleNamespace(window=active, closed=False, is_suspended=False,
+                              close=lambda: None, shutdown=lambda timeout: True)
+    window.avatar_session = session
+    tray.refresh()
+    assert actions.visibility.isChecked() and actions.click_through.isEnabled()
+    actions.click_through.trigger()
+    bindings['edit']()
+    tray.refresh()
+    assert active.edit_mode and actions.edit.isChecked() and not actions.click_through.isEnabled()
+    assert not actions.click_through.isChecked()
+    actions.reset.trigger()
+    assert active.reset_requests == 1
+    bindings['visibility']()
+    tray.refresh()
+    assert active.presentation == (False, True)
+    assert not actions.visibility.isChecked() and not actions.click_through.isEnabled()
+    actions.visibility.trigger()
+    assert active.presentation == (True, True) and active.edit_mode
+    actions.edit.trigger()
+    assert not active.edit_mode and actions.click_through.isChecked()
+
+    session.window = Overlay()
+    tray.refresh()
+    assert actions.visibility.isChecked() and not actions.click_through.isChecked()
+    actions.visibility.trigger()
+    assert active.presentation == (True, True) and session.window.presentation == (False, False)
+    session.is_suspended = True
+    tray.refresh()
+    assert not actions.visibility.isEnabled()
+    bindings['visibility']()
+    assert session.window.presentation == (False, False)
+
+
+def test_setup_tray_refreshes_and_updates_windows_startup_off_the_gui_thread(
+        window, qt_application, monkeypatch):
+    monkeypatch.setattr(QSystemTrayIcon, 'isSystemTrayAvailable', lambda: True)
+    messages = []
+    monkeypatch.setattr(QSystemTrayIcon, 'showMessage', lambda _tray, *args: messages.append(args[1]))
+
+    class Startup:
+        enabled = denied = unreadable = False
+
+        def __init__(self):
+            self.calls = []
+
+        def registered(self):
+            self.calls.append(('read', get_ident()))
+            if self.unreadable:
+                raise OSError
+            return self.enabled
+
+        def set_registered(self, enabled):
+            self.calls.append((enabled, get_ident()))
+            if self.denied:
+                raise OSError
+            self.enabled = enabled
+            return self.registered()
+
+    def settle(owner):
+        deadline = time.monotonic() + 3
+        while owner._future is not None:
+            assert time.monotonic() < deadline
+            QTest.qWait(5)
+
+    startup = Startup()
+    window._windows_startup = startup
+    configure_chat(window)
+    save_chat(window, qt_application)
+    window._open_chat()
+    tray = window.chat_window.tray
+    owner = tray.startup_action
+    action = owner.action
+    menu = tray.contextMenu()
+    assert action.text() == 'Mulai bersama Windows' and not action.isEnabled()
+    assert not startup.calls
+
+    menu.aboutToShow.emit()
+    settle(owner)
+    assert action.isEnabled() and not action.isChecked()
+    assert [request for request, _ in startup.calls] == ['read']
+    action.trigger()
+    assert not action.isChecked() and not action.isEnabled()
+    settle(owner)
+    assert startup.enabled and action.isChecked() and action.isEnabled()
+
+    startup.denied = True
+    action.trigger()
+    settle(owner)
+    assert startup.enabled and action.isChecked() and action.isEnabled()
+    assert messages == ['Pengaturan mulai bersama Windows gagal diubah.']
+    startup.denied = False
+    action.trigger()
+    settle(owner)
+    assert not startup.enabled and not action.isChecked()
+
+    startup.unreadable = True
+    menu.aboutToShow.emit()
+    settle(owner)
+    assert action.text() == 'Mulai bersama Windows (tidak tersedia)' and not action.isEnabled()
+    startup.unreadable = False
+    startup.enabled = True
+    window.chat_window.language = 'en'
+    menu.aboutToShow.emit()
+    settle(owner)
+    assert action.text() == 'Start with Windows' and action.isChecked()
+    assert all(thread != get_ident() for _, thread in startup.calls)
+
+    tray.close()
+    calls = len(startup.calls)
+    menu.aboutToShow.emit()
+    assert not action.isEnabled() and len(startup.calls) == calls
 
 
 def test_setup_waits_for_retired_memory_before_creating_another_chat(window, qt_application):
@@ -230,11 +378,13 @@ class _PendingAvatarSession(QObject):
 
     ready = Signal(int)
     failed = Signal(int, str)
+    closed = is_suspended = False
 
-    def __init__(self, cache_root, parent=None, *, renderer_settings=None):
+    def __init__(self, cache_root, parent=None, *, renderer_settings=None, placement_path=None):
         super().__init__(parent)
         self.cache_root = cache_root
         self.renderer_settings = renderer_settings
+        self.placement_path = placement_path
         self.renderer_choices = []
         self.loader = _PendingAvatarLoader()
         self.window = object()
@@ -263,6 +413,105 @@ class _PendingAvatarSession(QObject):
         return True
 
 
+@pytest.mark.parametrize('initial_failure', ['provider', 'renderer', None])
+def test_start_amika_from_saved_setup_and_retry(tmp_path, qt_application, monkeypatch, initial_failure):
+    monkeypatch.setattr('amika.ui.avatar_loader.AvatarSession', _PendingAvatarSession)
+    monkeypatch.setattr(QSystemTrayIcon, 'isSystemTrayAvailable', lambda: True)
+    quit_requests = []
+    monkeypatch.setattr(QApplication, 'quit', lambda: quit_requests.append(True))
+    profile = dict(adapter='openaiCompatible', baseUrl='http://127.0.0.1:1/v1')
+    if initial_failure == 'provider':
+        profile['apiKeyEnv'] = 'AMIKA_STARTUP_TEST_MISSING_KEY'
+    paths = AppPaths(tmp_path).ensure()
+    settings = SettingsService(paths)
+    values = {'profiles': {'fixture': profile}, 'slots': {'llm': {'profile': 'fixture', 'model': 'fixture'}}}
+    document = settings.save_form('chat', values, 0)
+    saved_model = str(tmp_path / 'Witch.model3.json')
+    progress = SetupProgress(paths)
+    progress.complete('avatar', avatarPath=saved_model)
+    for step in STEP_NAMES:
+        if step not in ('avatar', 'start'):
+            progress.complete(step)
+    window = SetupWindow(paths, avatar_runtime_factory=ManualAvatarRuntime)
+    window.show()
+    runtime = window.avatar_runtime
+
+    def avatar_verified():
+        operation, payload, _ = runtime.calls[-1]
+        assert operation == 'validate' and payload['model_path'] == saved_model
+        runtime.complete(dict(model_path=saved_model, renderer=payload['renderer'],
+            reference_count=1, expression_count=0, motion_group_count=0))
+
+    try:
+        await_settings(window, qt_application)
+        runtime.complete(read_avatar_settings(paths.root))
+        avatar_verified()
+        assert window.currentId() == window._summary_page_id
+        control = window.button(QWizard.WizardButton.FinishButton)
+        assert control.isVisible() and control.text() == 'Mulai Amika'
+        assert window.avatar_session is window.chat_window is None
+        assert not any(form.isVisible() for form in window.findChildren(FormWidget))
+
+        control.click()
+        assert not control.isEnabled()
+        await_settings(window, qt_application)
+        if initial_failure == 'provider':
+            assert window.avatar_session is window.chat_window is None
+            assert control.isEnabled() and 'Coba' in control.text()
+            assert 'penyedia chat' in window.avatar_status.text().lower()
+            assert 'start' not in progress.read()['completedSteps']
+            document = settings.save_form('chat', {
+                **values, 'profiles': {'fixture': {'adapter': 'openaiCompatible',
+                                                   'baseUrl': 'http://127.0.0.1:1/v1'}},
+            }, document['version'])
+            control.click()
+            await_settings(window, qt_application)
+            assert 'berubah' in window.avatar_status.text() and window.avatar_session is None
+            runtime.complete(read_avatar_settings(paths.root))
+            control.click()
+            await_settings(window, qt_application)
+
+        assert window.chat_window is None and 'start' not in progress.read()['completedSteps']
+        avatar_verified()
+        session = window.avatar_session
+        assert session.loads == [saved_model] and window.chat_window is None
+        if initial_failure == 'renderer':
+            old = session.generation
+            session.failed.emit(old, 'renderer_start_failed')
+            assert control.isEnabled() and 'Coba' in control.text()
+            assert window.chat_window is None and 'start' not in progress.read()['completedSteps']
+            control.click()
+            await_settings(window, qt_application)
+            avatar_verified()
+            session.ready.emit(old)
+            assert window.chat_window is None and session.loads == [saved_model, saved_model]
+
+        session.ready.emit(session.generation)
+        chat = window.chat_window
+        assert chat is not None and len(window._chat_owners) == 1
+        session.ready.emit(session.generation)
+        await_settings(window, qt_application)
+        assert chat.isVisible() and not window.isVisible() and not window._closing
+        assert chat._settings_document['version'] == document['version']
+        assert chat._avatar_session() is session and session.window is window.avatar_window
+        assert 'start' in progress.read()['completedSteps']
+        assert settings.read()['version'] == document['version']
+        if initial_failure is None:
+            chat.close()
+            qt_application.processEvents()
+        else:
+            chat.tray.exit_action.trigger()
+        assert window._closing and chat._closing and session.close_calls == 1
+        assert quit_requests == [True]
+    finally:
+        window.close()
+        if runtime.busy:
+            runtime.complete(status='failed')
+        assert window.shutdown_avatar_loading()
+        window.deleteLater()
+        qt_application.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @pytest.fixture
 def pending_avatar(monkeypatch, window):
     import amika.ui.avatar_loader as avatar_loader
@@ -278,6 +527,7 @@ def pending_avatar(monkeypatch, window):
 def test_avatar_test_waits_for_current_preparation_result(window, pending_avatar):
     assert pending_avatar.loads == [window.avatar_path.text()]
     assert pending_avatar.cache_root == window.paths.child("cache/avatar-prepared")
+    assert pending_avatar.placement_path == window.paths.avatar_placement_file
     assert not window.inspect_button.isEnabled()
     assert window.avatar_window is None
     pending_avatar.ready.emit(pending_avatar.generation)

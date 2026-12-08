@@ -150,7 +150,7 @@ class AvatarSession(QObject):
 
     def __init__(self, cache_root, parent=None, *, prototype_motion=False,
                  loader_factory=AvatarLoader, overlay_factory=None, recovery_timeout=8.0,
-                 renderer_selection=None, renderer_settings=None):
+                 renderer_selection=None, renderer_settings=None, placement_path=None):
         super().__init__(parent)
         if (type(recovery_timeout) not in (int, float) or not math.isfinite(recovery_timeout)
                 or not 0.1 <= recovery_timeout <= 120):
@@ -184,6 +184,11 @@ class AvatarSession(QObject):
         self._pending_generation = None
         self._active_generation = None
         self._saved_geometry = None
+        self._placement = self._waiting_placement = None
+        if self._isolated_mode and placement_path is not None:
+            from .avatar_placement import AvatarPlacement
+            self._placement = AvatarPlacement(placement_path, self)
+            self._placement.loaded.connect(self._placement_loaded)
         self._restart = None
         self._restart_reason = None
         self._restart_generation = None
@@ -474,6 +479,8 @@ class AvatarSession(QObject):
         candidate.activated.connect(lambda: self._candidate_activated(generation, candidate))
         candidate.failed.connect(lambda code: self._isolated_failed(generation, candidate, code))
         candidate.closed.connect(lambda: self._isolated_closed(candidate))
+        if self._placement is not None:
+            candidate.placement_changed.connect(lambda bounds: self._remember_placement(candidate, bounds))
         candidate.show()
 
     def _candidate_ready(self, generation, candidate):
@@ -481,8 +488,23 @@ class AvatarSession(QObject):
             self._retire(candidate)
             return
         geometry = self._geometry(self.window) if self.window is not None else self._saved_geometry
+        if geometry is None and self._placement is not None:
+            if not self._placement.is_loaded:
+                self._waiting_placement = generation, candidate
+                return
+            geometry = self._placement.restore()
         if not candidate.activate(geometry):
             self._isolated_failed(generation, candidate, "renderer_activate_failed")
+
+    def _placement_loaded(self):
+        pending, self._waiting_placement = self._waiting_placement, None
+        if pending is not None and pending[1] is self._candidate:
+            self._candidate_ready(*pending)
+
+    def _remember_placement(self, candidate, bounds):
+        if not self.closed and not self._suspended and candidate is self.window:
+            self._saved_geometry = bounds
+            self._placement.save(bounds)
 
     def _candidate_activated(self, generation, candidate):
         if self.closed or self._suspended or generation != self.generation or candidate is not self._candidate:
@@ -562,6 +584,8 @@ class AvatarSession(QObject):
         candidate.deleteLater()
 
     def _retire(self, candidate):
+        if self._waiting_placement is not None and self._waiting_placement[1] is candidate:
+            self._waiting_placement = None
         if candidate not in self._retired:
             self._retired.append(candidate)
         try:
@@ -594,6 +618,9 @@ class AvatarSession(QObject):
 
     def close(self):
         self.closed = True
+        if self._placement is not None:
+            self._placement.close()
+        self._waiting_placement = None
         self._cancel_restart()
         self.loader.cancel()
         if self._isolated_mode:
@@ -617,7 +644,9 @@ class AvatarSession(QObject):
             for candidate in tuple(self._retired):
                 stopped = candidate.shutdown(max(0, deadline - time.monotonic())) and stopped
             cleaned = self.loader.shutdown(max(0, deadline - time.monotonic()))
-            return stopped and cleaned and not self._retired and not self.native_cleanup_errors
+            placement_clean = self._placement is None or self._placement.shutdown(
+                max(0, deadline - time.monotonic()))
+            return stopped and cleaned and placement_clean and not self._retired and not self.native_cleanup_errors
         remaining = []
         for window in self._failed_windows:
             try:

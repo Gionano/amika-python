@@ -1,6 +1,7 @@
 """Synthetic native pixels and malformed JPEG admission; no screen/camera I/O."""
 
 from dataclasses import FrozenInstanceError
+from random import Random
 
 from PySide6.QtGui import QColor, QImage
 import pytest
@@ -35,6 +36,23 @@ def test_jpeg_preserves_aspect_and_small_images_never_scale_up(width, height, ex
     jpeg, _ = encode_image(solid(width, height), 'screen')
     assert jpeg_dimensions(jpeg) == expected
     assert validate_jpeg(jpeg) is jpeg
+
+
+def test_saved_image_size_and_quality_preserve_source_signatures():
+    pixels = Random(7).randbytes(1280 * 720 * 3)
+    source = QImage(pixels, 1280, 720, 1280 * 3, QImage.Format.Format_RGB888)
+    low, low_signature = encode_image(source, 'screen', max_width=640, quality=30)
+    high, high_signature = encode_image(source, 'screen', max_width=640, quality=100)
+    _, default_signature = encode_image(source, 'screen')
+    assert jpeg_dimensions(low) == jpeg_dimensions(high) == (640, 360)
+    assert len(low) < len(high) and low_signature == high_signature == default_signature
+
+
+@pytest.mark.parametrize('options', [{'max_width': 1920}, {'max_width': 639},
+                                     {'quality': 101}, {'quality': True}])
+def test_jpeg_options_cannot_exceed_native_bounds(options):
+    with pytest.raises(ValueError):
+        encode_image(solid(), 'screen', **options)
 
 
 def test_bgra_reserved_alpha_does_not_make_the_desktop_black():

@@ -293,7 +293,8 @@ def test_normal_unchosen_avatar_launch_reads_only_its_explicit_renderer_storage(
     assert launcher.main(["--avatar", str(tmp_path / "Witch.model3.json"),
         "--data-dir", str(tmp_path / "data"), "--smoke-test", "100"]) == 0
     request = next(call for call in calls if call[0] == "session")
-    assert request[2] == {"renderer_settings": tmp_path / "data"}
+    assert request[2] == {"renderer_settings": tmp_path / "data",
+                          "placement_path": tmp_path / "data/desktop/avatar-placement.json"}
 
 
 @pytest.mark.parametrize("name", ["IceGirl.model3.json", "Hiyori.model3.json", "other.model3.json"])

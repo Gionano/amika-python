@@ -45,9 +45,14 @@ class VoiceInput(QObject):
     def settled(self):
         return not self.busy
 
+    @property
+    def enabled(self):
+        return self.checkbox.isChecked() and not getattr(self.window, 'microphone_muted', False)
+
     def _label(self, state):
         labels = {
             'off': ('Microphone is off.', 'Mikrofon nonaktif.'),
+            'muted': ('Microphone muted.', 'Mikrofon dibisukan.'),
             'ready': ('Hold to talk; release to send.', 'Tahan untuk bicara; lepaskan untuk mengirim.'),
             'waiting': ('Waiting for the previous reply to stop.', 'Menunggu balasan sebelumnya berhenti.'),
             'capture': ('Listening. Release to send.', 'Mendengarkan. Lepaskan untuk mengirim.'),
@@ -59,10 +64,12 @@ class VoiceInput(QObject):
             'failed': ('Voice input failed. Check microphone and speech settings.', 'Masukan suara gagal. Periksa mikrofon dan pengaturan ucapan.'),
             'cleanup': ('Voice input cleanup failed. Close chat and retry.', 'Pembersihan masukan suara gagal. Tutup chat lalu coba lagi.'),
         }
+        if state in ('off', 'ready', 'cancelled') and getattr(self.window, 'microphone_muted', False):
+            state = 'muted'
         self.status.setText(labels[state][0 if self.window.language == 'en' else 1])
 
     def _buttons(self):
-        self.button.setEnabled(self.checkbox.isChecked() and not self.closed and not self.halted
+        self.button.setEnabled(self.enabled and not self.closed and not self.halted
             and (not hasattr(self.window, 'chat_vision') or not self.window.chat_vision.busy)
             and not self.window._halted and (self.window._active is None
                 or self.window._active.command.operation in ('proactive_chat', 'vision_commentary') or self._job is not None)
@@ -83,7 +90,7 @@ class VoiceInput(QObject):
     def start(self):
         window = self.window
         policy = window.automation.policy
-        if (not self.checkbox.isChecked() or self.closed or self.busy or window._closing
+        if (not self.enabled or self.closed or self.busy or window._closing
                 or getattr(window, '_settings_waiting', False)
                 or hasattr(window, 'chat_vision') and window.chat_vision.busy
                 or window._halted or window.input.toPlainText().strip()
@@ -111,7 +118,7 @@ class VoiceInput(QObject):
 
     def _advance_capture(self):
         job, window = self._job, self.window
-        if job is None or job['stage'] != 'waiting' or job['cancelled']:
+        if job is None or job['stage'] != 'waiting' or job['cancelled'] or not self.enabled:
             return
         player = window.speech.player
         if (window._active is not None or not window.speech.settled or window.automation._job is not None
@@ -140,7 +147,7 @@ class VoiceInput(QObject):
 
     def accept_segment(self, pcm, *, identity, activity, generation):
         policy = self.window.automation.policy
-        if (self.busy or not self.checkbox.isChecked() or self.closed or self.window._closing
+        if (self.busy or not self.enabled or self.closed or self.window._closing
                 or getattr(self.window, '_settings_waiting', False)
                 or self.window._halted or self.window.input.toPlainText().strip()
                 or type(identity) is not str or not identity or type(activity) is not int
@@ -227,7 +234,7 @@ class VoiceInput(QObject):
             self.window._send_text(text, turn_id=job['id'], generation=job['generation'])
 
     def _current(self, job):
-        return (not job['cancelled'] and not self.closed and self.checkbox.isChecked()
+        return (not job['cancelled'] and not self.closed and self.enabled
             and not self.window._closing and not self.window._halted
             and self.window._generation + 1 == job['generation']
             and self.window.automation.policy._sequence == job['activity']

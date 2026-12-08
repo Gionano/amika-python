@@ -174,9 +174,9 @@ and disk requirement. Exit code 2 means the plan has an admission blocker.
 ```powershell
 $setupData = '.local/comfyui-acceptance'
 $modelSources = @(
-    'D:/AmikaMigration/cu-offline-20261127/models/diffusion_models/qwen-image-2.1-UC-Q5_K_M.gguf'
-    'D:/AmikaMigration/cu-offline-20261127/models/vae/qwen_image_2.1_vae_bf16.safetensors'
-    'D:/qwen3vl_8b_int8_convrot.safetensors'
+    'X:/path/to/models/diffusion_models/qwen-image-2.1-UC-Q5_K_M.gguf'
+    'X:/path/to/models/vae/qwen_image_2.1_vae_bf16.safetensors'
+    'X:/path/to/qwen3vl_8b_int8_convrot.safetensors'
 )
 .venv/Scripts/python.exe -B scripts/probe_comfyui_setup.py review --data-dir $setupData --models $modelSources
 .venv/Scripts/python.exe -B scripts/probe_comfyui_setup.py setup --data-dir $setupData

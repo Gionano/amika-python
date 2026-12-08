@@ -7,6 +7,9 @@ from uuid import uuid4
 
 from PySide6.QtCore import QObject, QTimer
 
+from amika.settings.schema import validate_vision, vision_options
+from .contracts import MAX_JPEG_WIDTH
+
 from amika.conversation.automation import Cancellation
 from amika.core.worker import AsyncWorker
 from .capture_worker import NativeCaptureWorker
@@ -42,6 +45,7 @@ class VisionSession(QObject):
         self.retained_owners = []
         self._selection_listeners = []
         self._completed_inspections = {}
+        self._vision_options = vision_options({})
         self.sources = {name: ContinuousVisionSource(name, clock=clock)
                         for name in ('screen', 'webcam')}
         self.slots = {name: dict(selection=None, generation=0, capture=None, cancel_at=None,
@@ -58,6 +62,29 @@ class VisionSession(QObject):
     def settled(self):
         return (not self.retained_owners and all(slot['capture'] is None and slot['job'] is None
                 and slot['worker'] is None for slot in self.slots.values()))
+
+    @property
+    def default_screen_region(self):
+        return self._vision_options['screenRegion']
+
+    @property
+    def preferred_camera_fingerprint(self):
+        return self._vision_options['cameraFingerprint']
+
+    def configure(self, settings):
+        """Apply saved parameters before opening the monitor or after retirement."""
+        validate_vision(settings)
+        options = vision_options(settings)
+        if options == self._vision_options:
+            return
+        if not self.settled or any(slot['selection'] is not None or slot['inspection'] is not None
+                                   for slot in self.slots.values()):
+            raise RuntimeError('Retire vision sources before changing their settings.')
+        for name, source in self.sources.items():
+            source.freshness_ms = options['freshnessMs']
+            source.min_inference_interval_ms = options['minInferenceIntervalMs']
+            source.change_threshold = options[f'{name}ChangeThreshold']
+        self._vision_options = options
 
     def _wake(self):
         if not self.timer.isActive():
@@ -286,7 +313,9 @@ class VisionSession(QObject):
             slot['result'] = None
         try:
             slot['capture'] = self.capture_factory(source=name, session_id=session_id,
-                generation=slot['generation'], selection=selection, interval_ms=1000, clock=self.clock)
+                generation=slot['generation'], selection=selection, interval_ms=1000, clock=self.clock,
+                jpeg_width=int(self._vision_options['screenMaxWidth']) if name == 'screen' else MAX_JPEG_WIDTH,
+                jpeg_quality=int(self._vision_options[f'{name}JpegQuality']))
             slot['capture_request_id'] = request['id'] if request is not None else None
             slot['cancel_at'] = None
         except Exception:

@@ -1,10 +1,10 @@
 # Native settings and setup
 
 Native setup and **Settings** now persist language, provider profiles and slots,
-optional feature preferences, selected Foto/PAP inputs, memory preferences and
-screen/camera permissions. Settings and credentials retain their version-1
-formats in the explicitly selected application-data directory. Existing user
-data is never imported automatically.
+optional feature preferences, Vision controls, selected Foto/PAP inputs, memory
+preferences and screen/camera permissions. Settings and credentials retain their
+version-1 formats in the explicitly selected application-data directory.
+Existing user data is never imported automatically.
 
 ## Setup and editing
 
@@ -17,7 +17,8 @@ and checkpoints are revalidated, and the explicitly saved avatar is checked by
 an owned worker before resuming the first unfinished step. A saved checkpoint
 is configuration evidence, not a real-device or provider-health acceptance.
 
-Open **Settings** / **Pengaturan** from chat or setup. The current editor has
+Open **Settings** / **Pengaturan** from chat, Setup, or the Amika tray icon
+while chat is running. The current editor has
 independent Language, Avatar, Voice, Hearing, Vision, Foto/PAP, Memory, Privacy
 and Providers drafts. Setup and Settings share the same saved avatar/renderer
 choice and owned background import service.
@@ -28,12 +29,51 @@ Advanced profile JSON preserves admitted model overrides and capability flags.
 The Providers form can edit a standalone profile and the supported slots;
 it is not an additional setup checkpoint.
 
+The Vision form saves the monitor's default region in physical desktop pixels,
+the minimum time between analyses, the maximum image age, and separate
+screen and camera change thresholds. It also saves a screen image width cap and
+JPEG quality for each source. The region can use negative desktop coordinates.
+Continuous capture requires activation in the monitor, and fresh inspection
+requires its own action. Screen and camera permissions are saved in Privacy.
+See [native Vision](native-vision.md) for details.
+
+To save a camera, choose **Find cameras** in the Vision form, select a device,
+then save the form. Discovery lists camera metadata. The saved document stores
+only a fingerprint of the device ID. Select **No preferred camera** and save to
+clear the preference. Use **Choose camera** in the Vision monitor to find the
+saved device after restart.
+
 Foto/PAP settings save provider, preset, endpoint, explicit LAN permission,
 card/reference/workflow/mapping paths, quota, cooldown and queue size, plus an
 origin-bound Cloudflare token. Memory exposes its enabled preference, writer
 and embedding slots, managed-embedding preference and device choice. Saving a
 managed preference installs or starts no model. See [Foto/PAP](native-pap.md)
 and [memory](native-memory.md) for the actual runtime and acceptance boundaries.
+
+## Launching the companion
+
+On the final Setup page, choose **Start Amika** / **Mulai Amika**. Amika
+checks the saved Chat configuration and its credential binding locally,
+verifies the saved Witch selection, then opens chat once Witch is visible.
+Setup hides and the tray owns the companion controls. The start checkpoint
+is saved after both windows open. Use **Test connection** in the Chat step to
+check whether the configured provider responds. Closing chat or choosing
+**Exit** in the tray closes Witch and stops the companion.
+
+Returning users with completed Setup steps reopen on the final page. If a
+startup check fails, Setup stays visible and offers **Retry Start Amika**.
+**Open text chat** and **Test avatar** remain available as separate actions.
+
+## Start with Windows
+
+Open the packaged Amika from its normal shortcut, then open text chat.
+Right-click the Amika tray icon and check **Start with Windows** /
+**Mulai bersama Windows** to launch the same Amika entry point at sign-in.
+The option is off by default. Uncheck it to remove the current Windows user's
+registration. Windows Startup settings can independently block registered apps.
+
+This option applies to the packaged app's default data location. Source runs,
+diagnostics and launches with an explicit data directory omit it.
 
 ## Avatar imports and renderer choices
 
@@ -60,6 +100,62 @@ and wing controls. Validation checks selected files and renderer inputs on a
 worker. Native overlay rendering still requires a separate avatar test. Imports
 do not grant redistribution rights or bundle private assets; licensed-default
 provenance and full visual acceptance remain release gates.
+
+With a Witch overlay running, right-click the Amika tray icon. In chat opened
+from Setup, choose **Witch avatar**. In standalone avatar mode, the same actions
+appear in the main tray menu. Uncheck **Show Witch** to hide the overlay and
+check it again to restore it. **Click-through** passes input to the desktop
+behind Witch. Choose **Edit position and size** or press **Ctrl+Alt+E** to
+reposition the overlay. Drag the top grip to move Witch, or drag an edge or
+corner handle to resize it at the Witch preset's portrait ratio. Leaving edit
+mode restores the previous click-through setting. A newly activated renderer
+starts visible with edit mode off.
+
+Release Witch after moving or resizing to save its bounds for that monitor.
+**Reset position and size** returns it to the default size at the bottom-right
+of the current monitor's work area. Startup
+restores the last used monitor's bounds relative to its work area. If the
+monitor is disconnected, Witch opens within the primary monitor's work area
+and retains the original record. Placement is saved to
+`desktop/avatar-placement.json` in the selected app data directory. Monitor
+identifiers are hashed before storage.
+
+The native Windows tray shows the active global shortcut for each command.
+If Windows reserves a preferred shortcut, Amika tries the reference fallbacks
+in order. You can use the tray command when all three bindings are unavailable.
+
+| Command | Preferred | Fallbacks in order |
+| --- | --- | --- |
+| Mute microphone | Ctrl+Alt+Shift+M | Ctrl+Alt+Shift+F9, Ctrl+Alt+Shift+F10 |
+| Edit Witch position and size | Ctrl+Alt+E | Ctrl+Alt+Shift+E, Ctrl+Alt+Shift+F11 |
+| Show or hide Witch | Ctrl+Alt+H | Ctrl+Alt+Shift+H, Ctrl+Alt+Shift+F12 |
+
+To customize shortcuts, create `shortcuts.json` in your selected app data
+directory or set `DESKTOP_SHORTCUTS_PATH` to a file you choose. Restart Amika
+and check the assigned key in the tray menu. Omitted commands use their
+built-in settings.
+
+```json
+{
+  "toggleMuteMic": {"preferred": "Ctrl+Alt+Shift+M"},
+  "toggleEditMode": {"preferred": "Control+Alt+F8", "fallbacks": ["Ctrl+Alt+F9"]},
+  "toggleAvatarVisibility": {"preferred": "Ctrl+Alt+H", "fallbacks": []}
+}
+```
+
+`SHORTCUT_MUTE_MIC`, `SHORTCUT_EDIT_MODE`, and `SHORTCUT_HIDE_AVATAR` override
+the respective preferred keys. An empty `fallbacks` list disables fallback
+bindings for that command. Windows bindings accept Ctrl, Alt, Shift, and Win
+with letters, digits, F1–F24, and named navigation, keypad, and media keys.
+Amika leaves `Ctrl+Shift+M` available for other apps when choosing a microphone
+binding. The file is read-only to Amika and limited to 16 KiB, with up to 32
+fallbacks considered per command.
+
+When chat and the Witch overlay are open together, the overlay shows Amika's
+latest visible reply text, including text-only replies. Captions show up to
+three lines and disappear 6.5 seconds after the last update. Stop or **New chat**
+clears the caption. The overlay also shows a brief notice when microphone mute
+changes.
 
 The avatar choice preserves legacy `setup-progress.json` version 1 and
 `avatar-renderer.json` version 1. A shared bounded write-ahead journal and locks

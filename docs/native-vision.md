@@ -1,7 +1,8 @@
 # Native vision monitor and capture
 
-Open **Vision monitor** from chat. Opening it starts no screen capture, camera
-discovery or provider request. Select a screen region in physical desktop pixels
+Open **Vision monitor** from chat or the Amika tray icon while Vision is
+enabled. Opening it starts no screen capture, camera discovery or provider
+request. Select a screen region in physical desktop pixels
 and enable **Continuous**, or explicitly choose a camera and enable it. Both
 sources default off in a new session. Images use the saved `vision` provider slot;
 there is no fallback provider or automatic existing-state import.
@@ -10,7 +11,20 @@ Each monitor observes one shared session across chats. Screen and webcam have
 independent session/generation identities and native capture owners. Closing one
 monitor preserves another monitor's capture; closing the last monitor cancels
 continuous capture/provider work and immediately clears visual context. Reopening
-waits for old native/provider owners to settle before starting fresh sessions.
+within the same chat resumes the selected sources after the previous capture and
+provider owners settle.
+
+In Setup or **Settings → Vision**, save a default screen region using physical
+desktop coordinates. The monitor loads these values when its screen capture is
+off and a new window opens. The monitor's region fields can override the default
+for that session.
+Saving Vision settings retires existing work before applying the new values.
+
+Use **Find cameras** in Setup or Settings to select and save a preferred camera.
+The monitor resolves that preference when you use **Choose camera**. If the
+saved camera is disconnected, the monitor waits for you to choose an available
+camera before enabling capture controls. The preference matches the exact device
+identity, and capture still needs permission and an explicit action.
 
 ## Capture and admission
 
@@ -19,12 +33,24 @@ Windows GDI backend on an owned thread. Same-thread GDI cleanup is retained and
 retried on that owner. Webcam uses Qt `QCamera`, `QMediaCaptureSession` and
 `QVideoSink`, selecting the exact device ID and an admitted camera format on an
 owned background thread and Qt event loop. It retains only the newest native
-video frame; conversion and encoding occur on its owner. Camera discovery is an
-explicit bounded `CameraInventoryWorker` operation off the GUI thread.
+video frame; conversion and encoding occur on its owner. The monitor discovers
+cameras through a bounded `CameraInventoryWorker`. Setup and Settings use their
+settings worker for explicit discovery.
+CPU-backed NV12 frames with BT.601, BT.709, or unspecified color space are
+converted through PyAV using their mapped plane strides. This avoids the Qt
+conversion path associated with the observed Windows shutdown hang.
+
+If Windows removes the selected camera or Qt changes its active device, the
+webcam worker drops any queued frame and shuts down. Other camera arrivals
+leave the selected capture active. After the selected camera returns, refresh
+**Choose camera**, select it, and enable **Continuous** to start a fresh capture.
 
 Native images are limited to 4,096 pixels per dimension and four million pixels.
-Inference/preview JPEGs fit within 1,280 by 720 while preserving aspect ratio;
-small images are not enlarged. JPEG header/dimension admission precedes decoding.
+Inference and preview JPEGs fit within 1,280 by 720 while preserving aspect ratio.
+The Vision form can lower the screen JPEG's width cap to 640 pixels. The screen
+and camera JPEG quality controls range from 30% to 100% and default to 80%.
+Continuous capture and fresh inspections use these settings. Small images retain
+their original size. JPEG header and dimension admission precedes decoding.
 Frames contain immutable JPEG bytes and source-sized luma signatures. Image bytes,
 signatures, descriptions and retained credential/response owners are excluded from
 public status events. No image recording file is created.
@@ -32,22 +58,25 @@ public status events. No image recording file is created.
 Capture samples at most once per second and delivers only its newest frame.
 Signature grids are 128 by 72 for screen and 64 by 48 for webcam. Native smooth
 resizing and the reference 77/150/29 luma rounding supply the signature. Screen
-change uses the largest 8-by-6 tile difference with threshold 3; webcam uses mean
-difference with threshold 5, bounded exposure compensation and a noise floor.
+change uses the largest 8-by-6 tile difference and defaults to threshold 3.
+Webcam uses mean difference with a default threshold of 5, bounded exposure
+compensation and a noise floor. Higher thresholds ignore smaller changes.
 Native resizing is not a claim of identical browser interpolation or device quality.
 
 ## Description scheduling and freshness
 
 `ContinuousVisionSource` admits exact source/session/generation identity,
-increasing sequence, non-reversed capture timestamps and at most five seconds of
-capture age. Future timestamps are rejected. One inference and one newest pending
-frame are allowed per source, with at least two seconds between inference starts.
+increasing sequence, non-reversed capture timestamps and a configurable maximum
+capture age of two to five seconds. Future timestamps are rejected. One inference
+and one newest pending frame are allowed per source. The configured minimum time
+between continuous inference starts is two to ten seconds. Existing settings
+use a five-second maximum age and a two-second minimum time between starts.
 Unchanged captures reverify a matching observation without another provider call.
 
 Current context requires fresh matching visual evidence. A changed scene can retain
 an explicitly labelled recent observation while its new inference is pending;
 expired/retired observations supply no context. Completion rejects retired sources
-and frames older than five seconds, even when newer signatures are unchanged.
+and frames older than the configured maximum age, even when newer signatures are unchanged.
 Status retirement clears images, pending work and observations while preserving
 the actual inflight provider owner until cleanup completes.
 
@@ -93,10 +122,28 @@ real Qt event-loop lifecycle with fake camera/session/sink objects and GDI resou
 fixtures. No physical screen/camera/audio, private avatar, real configured provider
 or existing user data is exercised. Final results belong in `STATUS.md`.
 
-Monitor capture exclusion requests and reads back owned-window affinity. Readback
-does not establish physical GDI exclusion or other screen-recording backends;
-unavailable exclusion displays a visible notice. Physical capture, camera hotplug,
-DPI/multiple-monitor behavior and packaged device operation remain acceptance gates.
+The monitor requests and reads back owned-window capture affinity. It displays
+a notice when Windows cannot apply exclusion. On 2026-11-28, a source run used
+the real Windows GDI capture worker to sample an owned, solid-color region under
+the monitor. Capture showed the monitor while exclusion was disabled and the
+underlying region when it was enabled. Changing the region's color reached the
+local fixture provider. Closing the last monitor cleared context and stopped
+capture. Source and packaged runs also verified Witch's GDI exclusion.
+
+The screen evidence covers a single Windows display at device pixel ratio 1.0.
+Two packaged Vision monitor runs received the expected color change from a
+240 by 120 physical-pixel region while the monitor covered the region. Closing
+it stopped requests. Reopening it resumed the selected region with a new frame.
+After turning Continuous off, **Inspect now** sent one fresh image. Both runs
+exited with code 0. Retest commands and reports are in `STATUS.md`.
+
+After the NV12 change, the Vision monitor delivered a JPEG from the Integrated
+Camera to a loopback fixture in one source and two packaged runs. Each run
+closed the monitor and chat, then exited with code 0. The source webcam worker
+also passed a separate close and reopen check. Device changes were exercised
+with Qt fixtures. Physical USB hotplug was skipped at the user's request because
+no external webcam was available. Other recording backends and mixed-DPI behavior
+remain unverified.
 
 Conversation routing and fresh inspections attached to chat turns are documented
 in [native chat vision](native-chat-vision.md). Private reflection now receives
@@ -109,6 +156,4 @@ it creates no synthetic user message or assumed memory evidence. See
 [visual reflection and commentary](native-vision-commentary.md) for its dedicated
 fixture commands and limits. Current build/source-frozen evidence belongs in
 `STATUS.md`; these instructions do not establish physical or release acceptance.
-Source selections/advanced vision settings are not persisted yet. Evidence-backed
-memory, Foto/PAP, complete managed setup and clean Windows installer acceptance
-remain unfinished.
+The managed-engine and release acceptance items are tracked in `STATUS.md`.

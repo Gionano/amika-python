@@ -14,7 +14,7 @@ import time
 from OpenGL import GL
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QOpenGLContext, QPainter, QSurfaceFormat
-from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from .overlay_editor import EditableOverlay
 
 from .core_assets import prepare_core_animation, read_core_assets
 from .native_core import NativeCore, REQUIRED_EXPORTS
@@ -89,7 +89,7 @@ class CoreFrameDriver:
         return frame
 
 
-class CoreAvatarOverlay(QOpenGLWidget):
+class CoreAvatarOverlay(EditableOverlay):
     """One pinned Core/model, one Qt context and one timer-owned frame driver."""
 
     ready = Signal()
@@ -159,7 +159,6 @@ class CoreAvatarOverlay(QOpenGLWidget):
         self.render_error = self.resource_cleanup_error = None
         self.renderer_reference_clear = False
         self._l2d = None
-        self._drag = None
         self._samples = []
         self._parameter_count = self._part_count = self._drawable_count = 0
         self._expression_names = ()
@@ -662,14 +661,3 @@ class CoreAvatarOverlay(QOpenGLWidget):
             lease, self._current_lease = self._current_lease, None
             self.lease_released.emit(lease)
         self.closed.emit()
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-
-    def mouseMoveEvent(self, event):
-        if self._drag is not None:
-            self.move(event.globalPosition().toPoint() - self._drag)
-
-    def mouseReleaseEvent(self, event):
-        self._drag = None

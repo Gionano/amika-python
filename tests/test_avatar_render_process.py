@@ -69,6 +69,11 @@ def interactive_renderer(channel, token):
             elif kind == "snapshot":
                 emit(channel, token, "snapshot", {"id": identity, "report": report(4, visible=active),
                                                    "png": png()})
+            elif kind == "presentation":
+                emit(channel, token, "presentation_ack", {"id": identity,
+                    **{field: command[field] for field in implementation.PRESENTATION_FIELDS}})
+            elif kind == "caption":
+                emit(channel, token, "caption_ack", {"id": identity})
             elif kind == "close":
                 closed(channel, token)
                 return
@@ -726,6 +731,38 @@ def test_ordered_expression_and_snapshot_acknowledgments(renderer):
     assert implementation.validate_png(snapshot.payload["png"])
 
 
+def test_spawned_presentation_uses_boolean_state_and_owned_ack(renderer):
+    value = renderer()
+    wait_for(value, "ready")
+    assert value.send({"kind": "activate"})
+    wait_for(value, "activated")
+    state = {"visible": True, "click_through": True, "edit_mode": True}
+    command = {"kind": "presentation", "id": "desktop-1", **state}
+    assert not value.send(dict(command, visible=0))
+    assert not value.send(dict(command, edit_mode='on'))
+    assert not value.send(dict(command, visible=False, reset_bounds=True))
+    assert value.send(command)
+    event, _ = wait_for(value, "presentation_ack")
+    assert event.payload == {"id": "desktop-1", **state}
+    assert not value.stopped
+
+
+def test_spawned_caption_accepts_bounded_text_and_clear(renderer):
+    value = renderer()
+    wait_for(value, 'ready')
+    assert value.send({'kind': 'activate'})
+    wait_for(value, 'activated')
+    command = {'kind': 'caption', 'id': 'reply-1', 'text': '<b>plain</b>'}
+    assert not value.send(dict(command, text='x' * 385))
+    assert not value.send(dict(command, text='bad\0input'))
+    assert value.send(command)
+    event, _ = wait_for(value, 'caption_ack')
+    assert event.payload == {'id': 'reply-1'}
+    assert value.send(dict(command, id='clear-1', text=''))
+    event, _ = wait_for(value, 'caption_ack')
+    assert event.payload == {'id': 'clear-1'}
+
+
 @pytest.mark.parametrize("target,code", [
     (crashing_renderer, "worker_crash"), (stalled_renderer, "timeout"),
 ])
@@ -1088,7 +1125,7 @@ def test_child_native_cleanup_keeps_pins_through_exception_and_exit(
         events.append("os-exit")
         raise IsolatedExit()
 
-    monkeypatch.setattr(snapshot_module, "pin_snapshot", lambda lease: Pins())
+    monkeypatch.setattr(snapshot_module, "pin_snapshot", lambda lease, *, writable_ancestors: Pins())
     def validate(lease):
         assert state["pinned"]
         if native_close_fails == "texture":

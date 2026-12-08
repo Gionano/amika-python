@@ -203,6 +203,20 @@ class SettingsService:
         return self._commit(expected_version,
                             lambda document, records: apply_form(step, checked, document, records))
 
+    def complete_start(self, expected_version, expected_avatar):
+        """Record activation only while its saved settings and avatar remain current."""
+        from amika.avatar.selection_store import AvatarSelectionConflict, update_setup_progress
+
+        with self.transaction.locks():
+            self.transaction.recover_locked()
+            if self.store._read()['version'] != expected_version:
+                raise SettingsError('CONFLICT')
+            try:
+                return update_setup_progress(self.paths.root, complete='start',
+                                             expected_avatar=expected_avatar)
+            except AvatarSelectionConflict:
+                raise SettingsError('CONFLICT') from None
+
     def preview_form(self, step, values, expected_version=None):
         """Read-only candidate admission for an explicit provider test."""
         from .forms import apply_form, validate_form

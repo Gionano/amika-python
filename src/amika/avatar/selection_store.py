@@ -379,16 +379,25 @@ def write_renderer_preferences(root, selected, data):
     return deepcopy(selected)
 
 
-def update_setup_progress(root, *, complete=None, values=None, invalidate=()):
+def update_setup_progress(root, *, complete=None, values=None, invalidate=(),
+                          expected_avatar=None):
     values = {} if values is None else values
     if (complete is not None and complete not in STEP_NAMES
             or type(values) is not dict or set(values) - {"language", "avatarPath"}
-            or any(step not in STEP_NAMES for step in invalidate)):
+            or any(step not in STEP_NAMES for step in invalidate)
+            or expected_avatar is not None and (complete != 'start' or values or invalidate)):
         raise ValueError("Invalid setup progress edit.")
     transaction = AvatarSelectionTransaction(root)
     with transaction.locks():
         transaction.recover_locked()
         current = _decode_progress(_read_file(*transaction.files["setup-progress.json"]))
+        if expected_avatar is not None:
+            selected = preferences._decode_renderer(_read_file(*transaction.files["avatar-renderer.json"]))
+            if (expected_avatar != _revision(current["avatarPath"], selected)
+                    or any(step not in current["completedSteps"] for step in STEP_NAMES[:-1])):
+                raise AvatarSelectionConflict()
+            if complete in current["completedSteps"]:
+                return current
         current.update(values)
         current["completedSteps"] = [step for step in current["completedSteps"] if step not in invalidate]
         if complete is not None and complete not in current["completedSteps"]:

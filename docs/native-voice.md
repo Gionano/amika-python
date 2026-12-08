@@ -116,6 +116,10 @@ not a complete notice/source bundle for those native dependencies. Release revie
 must resolve the discrepancy and every selected library's obligations, or choose
 an audited decoder build with approved provenance.
 
+The later [frozen codec audit](release-codecs.md) traced the reported license
+string to the PyAV FFmpeg build patch and verified that the installed encoders
+are registered and loaded.
+
 `packaging/amika.spec` copies the complete PyAV distribution metadata, retaining
 those installed license/authors files. PyInstaller's installed `hook-av.py`
 collects PyAV submodules and preserves the wheel's complete sibling `av.libs`

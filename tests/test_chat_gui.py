@@ -5,6 +5,7 @@ from copy import deepcopy
 import os
 from threading import Event, get_ident
 import time
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtTest import QTest
@@ -112,14 +113,20 @@ def test_cancel_suppresses_late_text_and_excludes_partial_context(chat, app):
         registry = registries[len(calls)]
         calls.append(registry)
         return registry
-    window = chat(factory)
+    captions = []
+    session = SimpleNamespace(closed=False, is_suspended=False,
+                              window=SimpleNamespace(set_caption=captions.append))
+    window = chat(factory, avatar_session=lambda: session)
     window.input.setPlainText('old question')
     assert window.send()
     until(lambda: window._active is not None and window._active.text == '<b>First</b>', app)
+    assert captions[-1] == '<b>First</b>'
     old = window._active.command
     assert window.cancel()
+    assert captions[-1] == ''
     assert not window.send()  # No new provider until the previous stream has closed.
     until(lambda: window.active_turn is None, app)
+    assert captions[-1] == ''
     assert window._history == [] and provider.closed and registries[0].closed
     assert window._bubbles[-1].body.toPlainText() == '<b>First</b>'
     window.input.setPlainText('new question')
@@ -127,8 +134,36 @@ def test_cancel_suppresses_late_text_and_excludes_partial_context(chat, app):
     assert not window._accept(StreamUpdate(old.command_id, old.generation, 999,
         'stale', 'completed'))
     until(lambda: window.active_turn is None, app)
+    assert captions[-1] == 'new' and all('stale' not in value for value in captions)
     assert registries[1].provider.requests[0]['messages'][1:] == [{'role': 'user', 'content': 'new question'}]
     assert window._bubbles[-1].body.toPlainText() == 'new'
+
+
+def test_active_caption_does_not_transfer_to_replacement_renderer(chat, app):
+    provider = GatedProvider()
+    captions, replacement = [], []
+    session = SimpleNamespace(closed=False, is_suspended=False,
+                              window=SimpleNamespace(set_caption=captions.append))
+    window = chat(lambda: Registry(provider), avatar_session=lambda: session)
+    window.input.setPlainText('question')
+    assert window.send()
+    until(lambda: captions, app)
+    session.window = SimpleNamespace(set_caption=replacement.append)
+    provider.release.set()
+    until(lambda: window.active_turn is None, app)
+    assert not replacement and captions == ['<b>First</b>']
+    assert window._bubbles[-1].body.toPlainText() == '<b>First</b> final'
+
+
+def test_overlay_shows_localized_microphone_mute_without_enabling_microphone(chat):
+    captions = []
+    session = SimpleNamespace(closed=False, is_suspended=False,
+                              window=SimpleNamespace(set_caption=captions.append))
+    window = chat(language='id', avatar_session=lambda: session)
+    window.set_microphone_muted(True)
+    window.set_microphone_muted(False)
+    assert captions == ['Mikrofon dibisukan.', 'Pembisuan mikrofon dilepas.']
+    assert not window.voice_input.checkbox.isChecked()
 
 
 def test_visible_failure_keeps_retry_draft_and_never_echoes_vendor_details(chat, app):

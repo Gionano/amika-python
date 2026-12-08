@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 import inspect
 from pathlib import Path
+import re
 from threading import RLock
 import time
 
@@ -135,6 +136,51 @@ class SettingsRuntime:
         return self.service.preview_form(values.get('step', 'providers'), values.get('values', {}),
                                          values.get('expected_version'))
 
+    def _start_inputs(self, expected_version, expected_avatar):
+        from amika.avatar.selection_store import read_avatar_settings
+        from .forms import resume_steps
+
+        self._storage()
+        document, resolver = self.service.preview_form('start', {}, expected_version)
+        avatar = read_avatar_settings(self.paths.root)
+        if avatar['revision'] != expected_avatar:
+            raise SettingsError('CONFLICT')
+        if set(resume_steps(document, avatar['progress'])) - {'start'}:
+            raise SettingsError('START_PREREQUISITES')
+        return document, resolver
+
+    async def _open_registry(self, document, resolver):
+        from amika.providers.registry import ProviderRegistry
+
+        factory = self._registry_factory or ProviderRegistry
+
+        def construct():
+            result = factory(document, resolver)
+            if not inspect.isawaitable(result):
+                self._registries.add(result)
+            return result
+
+        result = await self._file(construct)
+        if inspect.isawaitable(result):
+            result = await result
+        self._registries.add(result)
+        return result
+
+    async def _start(self, operation, values):
+        version, avatar = values.get('expected_version'), values.get('expected_avatar')
+        if (set(values) != {'expected_version', 'expected_avatar'} or type(version) is not int
+                or version < 0 or not isinstance(avatar, str) or not re.fullmatch('[0-9a-f]{64}', avatar)):
+            raise SettingsError()
+        if operation == 'complete_start':
+            return await self._file(self.service.complete_start, version, avatar)
+        document, resolver = await self._file(self._start_inputs, version, avatar)
+        registry = await self._open_registry(document, resolver)
+        try:
+            return registry.get('llm') is not None
+        finally:
+            if not await self._close_registry(registry):
+                raise SettingsRuntimeError('CLEANUP', owners=self.retained_owners)
+
     async def _close_registry(self, registry):
         if registry not in self._registries:
             return True
@@ -170,7 +216,7 @@ class SettingsRuntime:
         return task
 
     async def _test(self, values):
-        from amika.providers.registry import ProviderRegistry, SLOT_CAPABILITIES
+        from amika.providers.registry import SLOT_CAPABILITIES
         slot = values.get('slot')
         if slot not in SLOT_CAPABILITIES:
             raise SettingsError()
@@ -188,19 +234,7 @@ class SettingsRuntime:
         try:
             document, resolver = await self._file(self._preview, values)
             fence()
-            async def acquire():
-                factory = self._registry_factory or ProviderRegistry
-                def construct():
-                    result = factory(document, resolver)
-                    if not inspect.isawaitable(result):
-                        self._registries.add(result)
-                    return result
-                result = await self._file(construct)
-                if inspect.isawaitable(result):
-                    result = await result
-                self._registries.add(result)
-                return result
-            acquisition = self._track_test_task(asyncio.create_task(acquire()))
+            acquisition = self._track_test_task(asyncio.create_task(self._open_registry(document, resolver)))
             children.append(acquisition)
             done, _ = await asyncio.wait({acquisition}, timeout=max(0, deadline - time.monotonic()))
             if not done:
@@ -327,6 +361,13 @@ class SettingsRuntime:
                     raise SettingsRuntimeError('BUSY')
                 if operation == 'save':
                     return await self._file(self._save, values)
+                if operation == 'discover_cameras':
+                    from amika.vision.camera_inventory import discover_camera_choices
+                    if values:
+                        raise SettingsError()
+                    return await self._file(discover_camera_choices)
+                if operation in ('prepare_start', 'complete_start'):
+                    return await self._start(operation, values)
                 if operation == 'test':
                     result = await self._test(values)
                     if self.halted:
@@ -342,7 +383,9 @@ class SettingsRuntime:
             raise SettingsRuntimeError('CLEANUP' if self.halted else 'STORAGE') from None
 
     def submit(self, operation, payload=None):
-        if operation not in ('load', 'save', 'test', 'retry_cleanup') or payload is not None and not isinstance(payload, Mapping):
+        if (operation not in ('load', 'save', 'test', 'retry_cleanup', 'prepare_start',
+                              'complete_start', 'discover_cameras')
+                or payload is not None and not isinstance(payload, Mapping)):
             raise SettingsError()
         values = deepcopy(dict(payload or {}))
         bounded(values)

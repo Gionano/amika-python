@@ -142,8 +142,11 @@ def _save_renderer_choice(root, selection, *, model_path=None, task_factory=None
 
 
 def main(argv=None):
+    argv = tuple(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description="Amika native migration prototype")
     parser.add_argument("--doctor", action="store_true", help="Print runtime information without user data")
+    parser.add_argument("--setup-doctor", action="store_true", help="Offline read-only check of engine catalog, hardware, and installed receipts in --data-dir")
+    parser.add_argument("--verify-hashes", action="store_true", help="Rehash installed engine receipt files during --setup-doctor")
     parser.add_argument("--chat-probe", action="store_true", help="Test native typed chat with HTTP fixtures in new isolated .local storage; no real provider or audio")
     parser.add_argument("--voice-probe", action="store_true", help="Test native staged voice with provider/PCM device fixtures in new isolated .local storage; no physical audio")
     parser.add_argument("--automation-probe", action="store_true", help="Test native reflection/readiness with provider/device fixtures in new isolated .local storage; no physical audio")
@@ -196,7 +199,35 @@ def main(argv=None):
     parser.add_argument("--avatar", type=Path, help="Explicitly probe a local model3.json without importing it")
     parser.add_argument("--smoke-test", type=int, metavar="MS", help="Close the prototype after a bounded GUI check")
     parser.add_argument("--screenshot", type=Path, help="Save the prototype window during the smoke check")
+    parser.add_argument("--remove-windows-startup", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--remove-prototype-data", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--remove-user-data", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.remove_prototype_data or args.remove_user_data:
+        expected_flag = "--remove-prototype-data" if args.remove_prototype_data else "--remove-user-data"
+        if (argv != (expected_flag,) or sys.platform != "win32"
+                or not getattr(sys, "frozen", False)):
+            parser.error("Data removal requires the packaged Windows launcher and no other options.")
+        from amika.desktop.uninstall_data import remove_current_user_data
+        try:
+            if args.remove_prototype_data:
+                remove_current_user_data()
+            else:
+                remove_current_user_data(prototype=False)
+        except (OSError, RecursionError):
+            return 1
+        return 0
+    if args.remove_windows_startup:
+        from amika.desktop.windows_startup import StartupConflict, frozen_windows_startup
+        startup = frozen_windows_startup()
+        if argv != ('--remove-windows-startup',) or startup is None:
+            parser.error("Startup cleanup requires the packaged Windows launcher and no other options.")
+        try:
+            return int(startup.set_registered(False))
+        except StartupConflict:
+            return 0
+        except OSError:
+            return 1
     if args.chat_probe or args.voice_probe or args.automation_probe or args.input_probe or args.hearing_probe or args.vision_probe or args.chat_vision_probe or args.vision_commentary_probe or args.memory_probe or args.pap_probe or args.settings_probe or args.engine_probe:
         probe = ('engine_probe' if args.engine_probe else 'settings_probe' if args.settings_probe else 'pap_probe' if args.pap_probe else 'memory_probe' if args.memory_probe else 'vision_commentary_probe' if args.vision_commentary_probe else 'chat_vision_probe' if args.chat_vision_probe else 'vision_probe' if args.vision_probe else 'hearing_probe' if args.hearing_probe else 'input_probe' if args.input_probe else 'automation_probe' if args.automation_probe
             else 'voice_probe' if args.voice_probe else 'chat_probe')
@@ -240,6 +271,21 @@ def main(argv=None):
         if not args.data_dir or any(value != defaults[name]
                 for name, value in vars(args).items() if name not in allowed):
             parser.error("Native chat requires an explicit --data-dir and only optional smoke/report controls.")
+    if args.verify_hashes and not args.setup_doctor:
+        parser.error("--verify-hashes requires --setup-doctor.")
+    if args.setup_doctor:
+        defaults = vars(parser.parse_args([]))
+        allowed = {"setup_doctor", "data_dir", "verify_hashes", "report"}
+        if not args.data_dir or any(value != defaults[name]
+                for name, value in vars(args).items() if name not in allowed):
+            parser.error("Setup diagnostics require --setup-doctor with --data-dir and only optional --verify-hashes/--report.")
+        from amika.setup.doctor import run_setup_doctor
+        report = run_setup_doctor(args.data_dir, verify_hashes=args.verify_hashes)
+        if args.report:
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(json.dumps(report, allow_nan=False), flush=True)
+        return 0 if report["ok"] else 1
     _frame_probe_request(args, parser)
     selection = _renderer_request(args, parser)
     if args.avatar_frame_probe:
@@ -462,9 +508,16 @@ def main(argv=None):
     if args.data_dir:
         paths = AppPaths(args.data_dir)
     elif getattr(sys, "frozen", False):
-        paths = AppPaths(AppPaths.for_current_user().root.parent / "AmikaPythonPrototype")
+        paths = AppPaths.for_current_user(prototype=True)
     else:
         paths = AppPaths(Path(__file__).resolve().parents[2] / ".local/data")
+    if getattr(sys, "frozen", False) and sys.platform == "win32":
+        from amika.desktop.uninstall_data import hold_launcher_marker
+        try:
+            hold_launcher_marker()
+        except OSError:
+            emit({"gui_started": False, "code": "ownership_failed", "migration_complete": False})
+            return 1
     if args.save_renderer:
         selection, code = _save_renderer_choice(paths.root, selection,
             **({"model_path": Path(os.path.abspath(args.avatar))} if args.avatar else {}))
@@ -489,21 +542,36 @@ def main(argv=None):
     power = PowerEvents(app)
     session = None
     window = None
+    avatar_tray = None
+    avatar_shortcuts = None
     if args.chat:
         from amika.ui.chat_window import ChatWindow
-        window = ChatWindow(paths, show_photo_tray=True)
+        window = ChatWindow(paths, show_tray=True)
         window.load_saved_settings()
     elif args.avatar:
         from amika.ui.avatar_loader import AvatarSession
-        options = {"renderer_settings": paths.root}
+        options = {"renderer_settings": paths.root, "placement_path": paths.avatar_placement_file}
         if selection is not None:
             options["renderer_selection"] = selection
         session = AvatarSession(paths.child("cache/avatar-prepared"), **options)
+        if not args.smoke_test:
+            from amika.desktop.shortcuts import register_desktop_shortcuts
+            from amika.ui.tray import avatar_hotkey_handlers, show_avatar_tray
+            avatar_shortcuts = register_desktop_shortcuts(app, avatar_hotkey_handlers(lambda: session),
+                                                          data_root=paths.root)
+            avatar_tray = show_avatar_tray(app, session)
+            if avatar_tray is not None and avatar_shortcuts is not None:
+                avatar_tray.avatar_actions.shortcut = avatar_shortcuts.label
     else:
         from amika.ui.setup_window import SetupWindow
         try:
-            window = SetupWindow(paths, **({"renderer_selection": selection}
-                if selection is not None else {}))
+            setup_options = {"renderer_selection": selection} if selection is not None else {}
+            if not argv:
+                from amika.desktop.windows_startup import frozen_windows_startup
+                startup = frozen_windows_startup()
+                if startup is not None:
+                    setup_options["windows_startup"] = startup
+            window = SetupWindow(paths, **setup_options)
         except (ValueError, RuntimeError, OSError):
             QMessageBox.critical(None, "Amika", "Application data could not be loaded. Preserve it and retry with an isolated data directory.")
             return 1
@@ -579,6 +647,10 @@ def main(argv=None):
         if args.smoke_test:
             QTimer.singleShot(args.smoke_test, finish)
     exit_code = app.exec()
+    if avatar_shortcuts is not None:
+        avatar_shortcuts.close()
+    if avatar_tray is not None:
+        avatar_tray.hide()
     power.close()
     if window is not None:
         window.close()

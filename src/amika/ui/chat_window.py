@@ -9,8 +9,9 @@ from uuid import uuid4
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
-    QPushButton, QScrollArea, QVBoxLayout, QWidget)
+    QApplication, QPushButton, QScrollArea, QSystemTrayIcon, QVBoxLayout, QWidget)
 
+from amika.avatar.caption_text import caption_text
 from amika.conversation.text_chat import (MAX_CONTEXT_BYTES, MAX_CONTEXT_TURNS,
     MAX_INPUT_BYTES, StreamMailbox, StreamUpdate, TextChatService, chat_command, configured_registry,
     proactive_command, vision_commentary_command, text_bytes)
@@ -21,6 +22,7 @@ from .speech_playback import SpeechPlayback
 from .conversation_automation import ConversationAutomation
 from .voice_input import VoiceInput
 from .hearing import HandsFree
+from .tray import ChatTray, _active_avatar, avatar_hotkey_handlers
 
 
 LABELS = {
@@ -47,6 +49,7 @@ LABELS['en'].update({'voice': 'Voice', 'note': 'Enable Voice to hear replies usi
     'voice_failed': 'Reply complete; voice could not finish.', 'muted': 'Reply complete; voice muted.'})
 LABELS['id'].update({'voice': 'Suara', 'note': 'Aktifkan Suara untuk mendengar balasan dengan penyedia suara yang diatur.',
     'voice_failed': 'Balasan selesai; suara belum selesai.', 'muted': 'Balasan selesai; suara dibisukan.'})
+_CAPTION_UNBOUND = object()
 ID_ERRORS = {
     "AUTH": "Kredensial penyedia ditolak.", "RATE_LIMIT": "Batas permintaan penyedia tercapai.",
     "SERVER": "Layanan penyedia tidak tersedia.", "NETWORK": "Koneksi penyedia gagal.",
@@ -92,6 +95,8 @@ class _Turn:
     terminal: StreamUpdate | None = None
     metadata: list = field(default_factory=list, repr=False)
     parts: dict = field(default_factory=dict, repr=False)
+    caption_part: str | None = None
+    caption_proxy: object = field(default=_CAPTION_UNBOUND, repr=False)
 
 
 class ChatWindow(QWidget):
@@ -102,7 +107,8 @@ class ChatWindow(QWidget):
                  conversation_policy=None, automation_clock=time.monotonic, capture_factory=None,
                  listening_factory=None, vision_session_factory=None, vision_monitor_factory=None,
                  memory_runtime_factory=None, pap_runtime_factory=None, settings_document=None,
-                 settings_window_factory=None, show_photo_tray=False):
+                 settings_window_factory=None, show_tray=False, avatar_session=None,
+                 windows_startup=None):
         super().__init__(parent, Qt.WindowType.Window)
         self.paths = paths
         self.language = language if language in LABELS else "en"
@@ -110,11 +116,15 @@ class ChatWindow(QWidget):
         self.setWindowTitle(self.labels["title"])
         self.resize(640, 620)
         self._closing = False
+        self.tray = None
+        self.shortcuts = None
         self._worker_closed = False
         self._halted = False
         self._failed_mailboxes = []
         self._generation = 0
         self._active = None
+        self._avatar_session = avatar_session
+        self._caption_proxy = None
         self._history = []
         self._bubbles = []
         self._settings_document = self._settings_pending = None
@@ -217,12 +227,45 @@ class ChatWindow(QWidget):
         self._buttons()
         if settings_document is not None:
             self.apply_settings(settings_document)
-        if show_photo_tray:
-            self.pap.show_tray()
+        if show_tray:
+            from amika.desktop.shortcuts import register_desktop_shortcuts
+            handlers = {'microphone': lambda: self.set_microphone_muted(not self.microphone_muted)}
+            if avatar_session is not None:
+                handlers.update(avatar_hotkey_handlers(lambda: None if self._closing else avatar_session()))
+            self.shortcuts = register_desktop_shortcuts(QApplication.instance(), handlers,
+                                                        data_root=self.paths.root)
+            if QSystemTrayIcon.isSystemTrayAvailable():
+                self.tray = ChatTray(self, avatar_session, windows_startup)
 
     @property
     def active_turn(self):
         return self._active.command.command_id if self._active is not None else None
+
+    def shortcut_label(self, command):
+        return self.shortcuts.label(command) if self.shortcuts is not None else ''
+
+    @property
+    def microphone_muted(self):
+        return getattr(self.automation.policy, 'microphone_muted', False)
+
+    def set_microphone_muted(self, muted):
+        if self._closing or muted == self.microphone_muted:
+            return
+        policy = self.automation.policy
+        policy.microphone_muted = muted
+        peers = (peer for peer in (*policy._settings_peers, self) if not peer._closing)
+        for peer in dict.fromkeys(peers):
+            peer.hearing.microphone_changed(peer.voice_input.enabled)
+            if muted:
+                peer.voice_input.cancel()
+            if not peer.voice_input.busy:
+                peer.voice_input._label('ready' if peer.voice_input.enabled else 'off')
+            peer._buttons()
+        if self.language == 'en':
+            text = 'Microphone muted.' if muted else 'Microphone unmuted.'
+        else:
+            text = 'Mikrofon dibisukan.' if muted else 'Pembisuan mikrofon dilepas.'
+        self._display_caption(self._caption_avatar(), text)
 
     def _buttons(self):
         input_busy = hasattr(self, 'voice_input') and self.voice_input.busy
@@ -248,7 +291,8 @@ class ChatWindow(QWidget):
                             self.pap.checkbox, self.voice_input.button, self.vision.button,
                             self.memory.button, self.memory.recover_button, self.pap.button):
                 control.setEnabled(False)
-        self.pap._update_tray_action()
+        if self.tray is not None:
+            self.tray.refresh()
 
     @property
     def _settings_waiting(self):
@@ -491,6 +535,7 @@ class ChatWindow(QWidget):
         self.automation._ready = False
         self.automation._next_discovery = 0
         self.automation.available = {'reflection': False, 'llm': False, 'tts': False}
+        self.vision.configure(document)
         self.vision.set_permissions(preferences['visionEnabled'], preferences['screenCaptureAllowed'],
                                     preferences['cameraCaptureAllowed'])
         self.voice_checkbox.setChecked(preferences['voiceEnabled'])
@@ -530,7 +575,10 @@ class ChatWindow(QWidget):
             owner.saved.connect(self.apply_settings)
             self.settings_window = owner
             self._settings_owners.append(owner)
-        self.settings_window.show()
+        if self.settings_window.isMinimized():
+            self.settings_window.showNormal()
+        else:
+            self.settings_window.show()
         self.settings_window.raise_()
         self.settings_window.activateWindow()
         return self.settings_window
@@ -708,6 +756,7 @@ class ChatWindow(QWidget):
         return True
 
     def cancel(self):
+        self._clear_caption()
         photo_cancelled = self.pap.cancel() if self.pap.busy else False
         hearing_cancelled = self.hearing.busy or self.hearing.listening
         self.hearing.pause()
@@ -758,6 +807,28 @@ class ChatWindow(QWidget):
             turn.invalidated = True
             self.speech.cancel('memory_changed')
 
+    def _caption_avatar(self):
+        return _active_avatar(self._avatar_session()) if self._avatar_session is not None else None
+
+    def _clear_caption(self):
+        if self._caption_proxy is not None and self._caption_proxy is self._caption_avatar():
+            self._caption_proxy.set_caption('')
+        self._caption_proxy = None
+
+    def _display_caption(self, proxy, text):
+        show = getattr(proxy, 'set_caption', None)
+        if callable(show) and show(text) is not False:
+            self._caption_proxy = proxy
+
+    def _show_caption(self, turn, text):
+        if self._avatar_session is None or not (text := caption_text(text)):
+            return
+        proxy = self._caption_avatar()
+        if turn.caption_proxy is _CAPTION_UNBOUND:
+            turn.caption_proxy = proxy
+        if proxy is not None and proxy is turn.caption_proxy:
+            self._display_caption(proxy, text)
+
     def _accept(self, update):
         turn = self._active
         self._retire_visual_guidance(turn)
@@ -767,9 +838,11 @@ class ChatWindow(QWidget):
                 or update.sequence <= turn.sequence or turn.terminal is not None):
             return False
         turn.sequence = update.sequence
+        caption = None
         if update.delta and not turn.mailbox.is_set() and not getattr(turn, 'invalidated', False):
             if not turn.parts and not any(event['type'] == 'reply_part' for event in update.metadata):
                 turn.bubble.append(update.delta)
+                caption = turn.bubble.body.toPlainText()
             turn.text += update.delta
         if not turn.mailbox.is_set() and not getattr(turn, 'invalidated', False):
             for packet in update.audio:
@@ -785,9 +858,17 @@ class ChatWindow(QWidget):
                 bubble = turn.parts.get(part_id)
                 if bubble is not None and event['status'] == 'delta':
                     bubble.append(event['text'])
+                    turn.caption_part = part_id
+                if bubble is not None and part_id == turn.caption_part and event['status'] in ('delta', 'done'):
+                    caption = bubble.body.toPlainText()
             turn.metadata.extend(update.metadata)
+            if update.state in ('streaming', 'completed') and caption is not None:
+                self._show_caption(turn, caption)
         else:
             turn.metadata.clear()
+            self._clear_caption()
+        if update.state not in ('streaming', 'completed'):
+            self._clear_caption()
         if update.state != "streaming":
             turn.terminal = update
         self.automation.guidance_used(turn)
@@ -827,6 +908,8 @@ class ChatWindow(QWidget):
             self.status.setText(self.labels['cleanup'])
         turn = self._active
         if turn is not None and not self._closing:
+            if turn.mailbox.is_set() or getattr(turn, 'invalidated', False):
+                self._clear_caption()
             update = turn.mailbox.drain()
             if update is not None:
                 self._accept(update)
@@ -839,6 +922,8 @@ class ChatWindow(QWidget):
                             turn.command.generation, turn.sequence + 1, "", "failed", "INTERNAL")
                 if turn.terminal is not None and not self.speech.owns_turn(turn.command.command_id):
                     final = turn.terminal
+                    if final.state != 'completed' or turn.mailbox.cleanup_confirmed is False:
+                        self._clear_caption()
                     if final.code == "CLEANUP" or self.speech.halted or turn.mailbox.cleanup_confirmed is False:
                         self._halted = True
                         self._failed_mailboxes.append(turn.mailbox)
@@ -916,6 +1001,7 @@ class ChatWindow(QWidget):
                 or self.chat_vision.busy or self.vision_commentary.busy):
             return False
         self._generation += 1
+        self._clear_caption()
         self.automation.user_activity(active=bool(self.input.toPlainText().strip()))
         self._history.clear()
         self._service.vision_router = None
@@ -928,6 +1014,12 @@ class ChatWindow(QWidget):
 
     def closeEvent(self, event):
         self._closing = True
+        self._clear_caption()
+        if self.shortcuts is not None:
+            self.shortcuts.close()
+            self.shortcuts = None
+        if self.tray is not None:
+            self.tray.close()
         retired = self.automation.policy._settings_retired_peers
         if all(self is not peer for peer in retired):
             retired.append(self)

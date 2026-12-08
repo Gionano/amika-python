@@ -1,5 +1,6 @@
 """Managed launch uses one owned pipe and synthetic child state in tests."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
 import os
@@ -210,12 +211,17 @@ def test_prelaunch_cleanup_failure_preserves_exact_lease_for_explicit_retry(comm
     assert owner.retry_cleanup() and lease.closes == 2
 
 
+def _off_gui(fn, *args, **kwargs):
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(fn, *args, **kwargs).result()
+
+
 @pytest.fixture
 def verified_candidate(tmp_path, monkeypatch, request):
     if os.name != "nt":
         pytest.skip("Windows native environment and model pins")
     contract, components, inputs, _ = _data_environment_fixture(tmp_path)
-    contract, components = _with_bundled_bge_service(contract, components)
+    contract, components = _off_gui(_with_bundled_bge_service, contract, components)
     if getattr(request, "param", False):
         script = replace(contract.service.script, sha256="0" * 64)
         contract = replace(contract, service=replace(contract.service, script=script))
@@ -239,7 +245,7 @@ def verified_candidate(tmp_path, monkeypatch, request):
 
     monkeypatch.setattr(engine_bootstrap, "run_owned_command", verify_child)
     try:
-        receipt = engine_bootstrap.verify_environment(contract, components, inputs,
+        receipt = _off_gui(engine_bootstrap.verify_environment, contract, components, inputs,
             environment_root=materialized.root, work_root=tmp_path / "verification", system_root=system)
         yield SimpleNamespace(recipe=recipe, inputs=inputs, receipt=receipt,
             copy_receipt=materialized.receipt, installation=installation, system=system,
@@ -249,7 +255,7 @@ def verified_candidate(tmp_path, monkeypatch, request):
 
 
 def _launch(candidate, **kwargs):
-    return bge.launch_verified_bge(candidate.recipe, candidate.inputs, candidate.receipt,
+    return _off_gui(bge.launch_verified_bge, candidate.recipe, candidate.inputs, candidate.receipt,
         installation_root=candidate.installation, work_root=candidate.work,
         system_root=candidate.system, **kwargs)
 
@@ -299,7 +305,7 @@ def test_verified_launch_holds_native_inputs_through_owned_readiness(verified_ca
                 path.write_bytes(b"blocked")
     finally:
         child.allow_stop = True
-        assert cleanup_stage(SimpleNamespace(retry_cleanup=service.close))
+        assert cleanup_stage(SimpleNamespace(retry_cleanup=lambda: _off_gui(service.close)))
     assert not service.cleanup_pending
     assert len(service.embedding_fingerprint) == 64
     assert (candidate.work / "model-manifest.json").is_file()
@@ -313,7 +319,7 @@ def test_verified_launch_holds_native_inputs_through_owned_readiness(verified_ca
         assert restarted.base_url != service.base_url
         assert restarted.embedding_fingerprint == service.embedding_fingerprint
     finally:
-        assert cleanup_stage(SimpleNamespace(retry_cleanup=restarted.close))
+        assert cleanup_stage(SimpleNamespace(retry_cleanup=lambda: _off_gui(restarted.close)))
 
 
 @pytest.mark.parametrize("kind", ["copy", "recreated", "wrong_tree", "cancelled", "overlap", "model"])

@@ -9,6 +9,7 @@ import pytest
 
 from amika.desktop.capture import DesktopCrop
 from amika.vision.capture_worker import CaptureError, NativeCaptureWorker, _ScreenBackend
+from amika.vision.image import camera_image
 
 
 _APP = None
@@ -18,6 +19,29 @@ def image():
     result = QImage(3, 2, QImage.Format.Format_RGB888)
     result.fill(QColor(100, 120, 140))
     return result
+
+
+def test_nv12_camera_conversion_respects_plane_stride_and_unmaps():
+    from PySide6.QtCore import QSize
+    from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
+
+    surface = QVideoFrameFormat(QSize(14, 12), QVideoFrameFormat.PixelFormat.Format_NV12)
+    surface.setColorRange(QVideoFrameFormat.ColorRange.ColorRange_Video)
+    surface.setColorSpace(QVideoFrameFormat.ColorSpace.ColorSpace_BT709)
+    frame = QVideoFrame(surface)
+    assert frame.map(QVideoFrame.MapMode.WriteOnly)
+    for index, rows in enumerate((12, 6)):
+        bits = frame.bits(index)
+        stride = frame.bytesPerLine(index)
+        bits[:] = b'\xff' * len(bits)
+        for row in range(rows):
+            start = row * stride
+            bits[start:start + 14] = b'\x80' * 14
+    frame.unmap()
+    converted = camera_image(frame)
+    assert converted.size() == QSize(14, 12)
+    assert all(125 <= value <= 135 for value in converted.pixelColor(13, 11).getRgb()[:3])
+    assert not frame.isMapped()
 
 
 def until(predicate, timeout=3):
@@ -66,19 +90,20 @@ def test_native_work_and_encoding_are_off_gui_with_newest_only_delivery(monkeypa
     original = module.encode_image
     encode_threads = []
 
-    def encode(*args):
+    def encode(*args, **kwargs):
         encode_threads.append(threading.current_thread())
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(module, 'encode_image', encode)
     backend = FixtureBackend(30)
-    capture = worker(backend)
+    capture = worker(backend, jpeg_width=640, jpeg_quality=55)
     try:
         assert backend.published.wait(3)
         frames = capture.drain()
         assert len(frames) == 1 and frames[0].sequence == 30
         assert frames[0].source == 'screen' and frames[0].session_id == 'capture-a'
         assert frames[0].generation == 1 and frames[0].image[:2] == b'\xff\xd8'
+        assert frames[0].image == original(image(), 'screen', max_width=640, quality=55)[0]
         assert capture.drain() == ()
         assert set(encode_threads) == {capture.thread}
         assert capture.thread is not threading.current_thread()
@@ -280,7 +305,7 @@ def camera_fixture(monkeypatch):
     if QApplication.instance() is None:
         monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
         _APP = QApplication([])
-    state = SimpleNamespace(calls=[], cameras=[], delivered=threading.Event(),
+    state = SimpleNamespace(calls=[], cameras=[], inventories=[], device_reads=0, delivered=threading.Event(),
         devices=[b'fixture-id'], formats=[(640, 480)], error=False, oversized=False, frames=20,
         enumeration_started=threading.Event(), enumeration_hold=None, format_failed=False)
     original_camera = media.QCamera
@@ -305,6 +330,7 @@ def camera_fixture(monkeypatch):
     class Camera(QObject):
         Error = original_camera.Error
         errorOccurred = Signal(original_camera.Error, str)
+        cameraDeviceChanged = Signal()
 
         def __init__(self, device, parent):
             super().__init__(parent)
@@ -312,12 +338,17 @@ def camera_fixture(monkeypatch):
             state.cameras.append(self)
             self.active = False
             self.session = None
+            self.device = device
             self.destroyed.connect(lambda *_: state.calls.append(('destroy', threading.current_thread())))
 
         def setCameraFormat(self, value):
             state.calls.append(('format', threading.current_thread(), value.size))
             if state.format_failed:
                 raise RuntimeError('fixture native format failure')
+
+        def cameraDevice(self):
+            state.device_reads += 1
+            return self.device
 
         def start(self):
             state.calls.append(('start', threading.current_thread()))
@@ -358,13 +389,21 @@ def camera_fixture(monkeypatch):
     class Sink(QObject):
         videoFrameChanged = Signal(media.QVideoFrame)
 
-    def devices():
-        state.enumeration_started.set()
-        if state.enumeration_hold is not None:
-            assert state.enumeration_hold.wait(3)
-        return [Device(value) for value in state.devices]
+    class MediaDevices(QObject):
+        videoInputsChanged = Signal()
 
-    monkeypatch.setattr(media.QMediaDevices, 'videoInputs', devices)
+        def __init__(self, parent):
+            super().__init__(parent)
+            state.inventories.append(self)
+
+        @staticmethod
+        def videoInputs():
+            state.enumeration_started.set()
+            if state.enumeration_hold is not None:
+                assert state.enumeration_hold.wait(3)
+            return [Device(value) for value in state.devices]
+
+    monkeypatch.setattr(media, 'QMediaDevices', MediaDevices)
     monkeypatch.setattr(media, 'QCamera', Camera)
     monkeypatch.setattr(media, 'QMediaCaptureSession', Session)
     monkeypatch.setattr(media, 'QVideoSink', Sink)
@@ -392,6 +431,7 @@ def test_webcam_qt_owner_uses_exact_device_and_destroys_native_objects_before_st
         assert capture.close(timeout=3)
     assert capture.result == (False, 'capture_cancelled')
     assert not shiboken6.isValid(state.cameras[0])
+    assert not shiboken6.isValid(state.inventories[0])
     assert state.calls[0] == ('construct', capture.thread, b'fixture-id')
     assert all(value[1] is capture.thread for value in state.calls)
     assert any(value[0] == 'stop' for value in state.calls)
@@ -433,6 +473,52 @@ def test_camera_error_drops_frames_and_closes_qt_owner_with_safe_code(camera_fix
     assert capture.wait(3)
     assert capture.result == (False, 'capture_device_failed') and capture.drain() == ()
     assert camera_fixture.calls[-1] == ('destroy', capture.thread)
+
+
+def test_camera_removal_ignores_unrelated_arrivals_and_requires_a_new_capture(camera_fixture):
+    state = camera_fixture
+    capture = NativeCaptureWorker('webcam', 'camera-a', 1, b'fixture-id')
+    try:
+        assert state.delivered.wait(3)
+        count = state.device_reads
+        state.devices = [b'fixture-id', b'other-id']
+        state.inventories[-1].videoInputsChanged.emit()
+        until(lambda: state.device_reads > count)
+        assert not capture.stopped and capture.result is None
+        state.devices = [b'other-id']
+        state.inventories[-1].videoInputsChanged.emit()
+        assert capture.wait(3)
+        assert capture.result == (False, 'capture_device_unavailable')
+        assert capture.drain() == ()
+        assert len(state.cameras) == 1
+    finally:
+        assert capture.close(timeout=3)
+
+    state.devices = [b'fixture-id', b'other-id']
+    state.delivered.clear()
+    reopened = NativeCaptureWorker('webcam', 'camera-b', 2, b'fixture-id')
+    try:
+        assert state.delivered.wait(3)
+        assert len(state.cameras) == 2
+        assert state.cameras[-1].cameraDevice().id() == b'fixture-id'
+    finally:
+        assert reopened.close(timeout=3)
+
+
+def test_webcam_retires_if_qt_changes_the_active_device(camera_fixture):
+    state = camera_fixture
+    state.devices.append(b'other-id')
+    capture = NativeCaptureWorker('webcam', 'camera-a', 1, b'fixture-id')
+    try:
+        assert state.delivered.wait(3)
+        camera = state.cameras[0]
+        camera.device = type(camera.device)(b'other-id')
+        camera.cameraDeviceChanged.emit()
+        assert capture.wait(3)
+        assert capture.result == (False, 'capture_device_unavailable')
+        assert capture.drain() == ()
+    finally:
+        assert capture.close(timeout=3)
 
 
 def test_oversized_real_video_frame_is_rejected_before_conversion(camera_fixture):

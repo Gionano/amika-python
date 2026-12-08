@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 
 
+PROTOTYPE_DATA_DIRECTORY = "AmikaPythonPrototype"
+
+
 @dataclass(frozen=True)
 class AppPaths:
     root: Path
@@ -13,11 +16,11 @@ class AppPaths:
         object.__setattr__(self, "root", Path(self.root).resolve())
 
     @classmethod
-    def for_current_user(cls):
+    def for_current_user(cls, *, prototype=False):
         base = os.environ.get("LOCALAPPDATA")
         if not base:
             raise RuntimeError("Windows application-data location is unavailable.")
-        return cls(Path(base) / "Amika")
+        return cls(Path(base) / (PROTOTYPE_DATA_DIRECTORY if prototype else "Amika"))
 
     def ensure(self):
         self.root.mkdir(parents=True, exist_ok=True)
@@ -38,3 +41,9 @@ class AppPaths:
     @property
     def secrets_file(self):
         return self.child("secrets.dat")
+
+    @property
+    def avatar_placement_file(self):
+        # The renderer pins the data root as cache ancestry. Atomic replacement
+        # on Windows needs an unpinned immediate parent directory.
+        return self.child("desktop/avatar-placement.json")

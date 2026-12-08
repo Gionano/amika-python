@@ -11,6 +11,9 @@ from pathlib import Path, PureWindowsPath
 import re
 from urllib.parse import urlsplit
 
+from amika.vision.contracts import (DEFAULT_JPEG_QUALITY, MAX_JPEG_QUALITY, MAX_JPEG_WIDTH,
+                                    MIN_JPEG_QUALITY, MIN_JPEG_WIDTH)
+
 SETTINGS_LIMIT = 64 * 1024
 SLOT_NAMES = ("llm", "surface", "reflection", "router", "planner", "vision", "visionFilter", "stt", "tts", "memoryWriter", "memoryEmbedding")
 ADAPTER_NAMES = ("openaiCompatible", "anthropicNative", "fishAudio", "elevenLabs", "localEmbedding")
@@ -22,6 +25,19 @@ PREFERENCE_FIELDS = ("voiceEnabled", "pttEnabled", "handsFreeEnabled", "automati
                      "screenCaptureAllowed", "cameraCaptureAllowed")
 IMAGE_PATH_FIELDS = ("cardPath", "referencePath", "workflowPath", "mappingPath")
 IMAGE_NATIVE_FIELDS = ("allowLan", *IMAGE_PATH_FIELDS, "dailyLimit", "cooldownMs", "maxQueue")
+DEFAULT_SCREEN_REGION = (0, 0, 1280, 720)
+VISION_ANALYSIS_FIELDS = {
+    "minInferenceIntervalMs": (2000, 2000, 10000),
+    "freshnessMs": (5000, 2000, 5000),
+    "screenChangeThreshold": (3.0, 1.0, 20.0),
+    "webcamChangeThreshold": (5.0, 1.0, 25.0),
+}
+VISION_IMAGE_FIELDS = {
+    "screenMaxWidth": (MAX_JPEG_WIDTH, MIN_JPEG_WIDTH, MAX_JPEG_WIDTH),
+    "screenJpegQuality": (DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY, MAX_JPEG_QUALITY),
+    "webcamJpegQuality": (DEFAULT_JPEG_QUALITY, MIN_JPEG_QUALITY, MAX_JPEG_QUALITY),
+}
+_VISION_FIELDS = {**VISION_ANALYSIS_FIELDS, **VISION_IMAGE_FIELDS}
 PROFILE_FIELDS = ("id", "adapter", "baseUrl", "apiKeyEnv", "flags", "headerNames", "bodyExtras", "omitParams", "capabilities", "anthropicVersion", "defaultMaxTokens", "models")
 MODEL_FIELDS = ("flags", "capabilities", "bodyExtras", "omitParams", "anthropicVersion", "defaultMaxTokens")
 PARAMS = ("temperature", "maxTokens", "json", "language", "prompt", "voice", "format", "bodyExtras", "omitParams", "topP", "latency", "prosody", "expression", "inlineTags", "speechStyle", "debug", "elevenLabs")
@@ -105,7 +121,7 @@ def _booleans(value, fields):
 
 
 def _number(value, low, high, *, integer=False):
-    if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high or (integer and int(value) != value):
+    if type(value) not in (int, float) or not low <= value <= high or not math.isfinite(value) or (integer and int(value) != value):
         invalid()
 
 
@@ -378,13 +394,44 @@ def validate_preferences(value):
     _booleans(value, PREFERENCE_FIELDS)
 
 
+def validate_vision(value):
+    from amika.desktop.capture import _bounds
+
+    object_fields(value, ("screenRegion", "cameraFingerprint", *_VISION_FIELDS))
+    camera = value.get("cameraFingerprint")
+    if camera is not None and (type(camera) is not str or re.fullmatch(r"[0-9a-f]{64}", camera) is None):
+        invalid()
+    if "screenRegion" in value:
+        region = value["screenRegion"]
+        if type(region) is not list:
+            invalid()
+        try:
+            _bounds(region)
+        except ValueError:
+            invalid()
+    for key, (default, low, high) in _VISION_FIELDS.items():
+        if key in value:
+            item = value[key]
+            _number(item, low, high, integer=type(default) is int)
+            if type(default) is float and item != round(item, 1):
+                invalid()
+
+
+def vision_options(value):
+    """Resolve defaults without changing the saved schema-1 document."""
+    return {"screenRegion": tuple(value.get("screenRegion", DEFAULT_SCREEN_REGION)),
+            "cameraFingerprint": value.get("cameraFingerprint"),
+            **{key: value.get(key, default)
+               for key, (default, _, _) in _VISION_FIELDS.items()}}
+
+
 def empty_settings():
     return {"schemaVersion": 1, "version": 0, "profiles": {}, "slots": {}, "ui": {"language": "id"}}
 
 
 def validate_document(value, *, persisted=False):
     bounded(value)
-    object_fields(value, ("schemaVersion", "profiles", "slots", "ui", "images", "memory", "preferences") + (("version",) if persisted else ()))
+    object_fields(value, ("schemaVersion", "profiles", "slots", "ui", "images", "memory", "preferences", "vision") + (("version",) if persisted else ()))
     if type(value.get("schemaVersion")) is not int or value["schemaVersion"] != 1:
         invalid()
     if persisted:
@@ -409,6 +456,8 @@ def validate_document(value, *, persisted=False):
         validate_images(value["images"])
     if "preferences" in value:
         validate_preferences(value["preferences"])
+    if "vision" in value:
+        validate_vision(value["vision"])
     if "memory" in value:
         memory = object_fields(value["memory"], ("managedEmbedding", "embeddingDevice"))
         if "managedEmbedding" in memory and type(memory["managedEmbedding"]) is not bool:

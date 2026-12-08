@@ -928,7 +928,6 @@ def run_engine_probe(data_dir, report_path):
     threads, hardware_calls, requests, clients, streams = [], [], [], [], []
     windows, runtimes, terminal_events = [], [], []
     held_entered, held_release = Event(), Event()
-    faulted = False
     stage = 'opening'
     fixture_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='engine-probe-fixture')
 
@@ -955,8 +954,10 @@ def run_engine_probe(data_dir, report_path):
 
         def __iter__(self):
             threads.append(get_ident())
+            if self.fail == 'before_chunk':
+                raise httpx.ReadError('Synthetic interrupted stream.')
             yield self.content[:CHUNK_BYTES]
-            if self.fail:
+            if self.fail == 'after_chunk':
                 raise httpx.ReadError('Synthetic interrupted stream.')
             if len(self.content) > CHUNK_BYTES:
                 yield self.content[CHUNK_BYTES:]
@@ -965,7 +966,6 @@ def run_engine_probe(data_dir, report_path):
             self.closed = True
 
     def transport(request):
-        nonlocal faulted
         threads.append(get_ident())
         if (request.url.host != 'engine-fixture.invalid'
                 or request.method != 'GET' or request.headers.get('authorization')):
@@ -985,8 +985,9 @@ def run_engine_probe(data_dir, report_path):
         headers = {'etag': '"engine-fixture-v1"', 'content-length': str(len(payload) - offset)}
         if offset:
             headers['content-range'] = f'bytes {offset}-{len(payload)-1}/{len(payload)}'
-        fail = name == 'diffusion.safetensors' and not faulted and not offset
-        faulted = faulted or fail
+        fail = None
+        if name == 'diffusion.safetensors' and stage == 'interruption':
+            fail = 'after_chunk' if not offset else 'before_chunk'
         return httpx.Response(206 if offset else 200, headers=headers,
                               stream=Stream(payload[offset:], fail))
 
@@ -1089,11 +1090,12 @@ def run_engine_probe(data_dir, report_path):
         if not checks['explicit_recovery_has_no_download_replay']:
             raise RuntimeError('Synthetic recovery was not admitted.')
         stage = 'resume'
+        before_resume = len(requests)
         event = action(form, 'request_install')
         installed = worker(lambda: store.inspect(selected_plan))
         checks['verified_resume_preserves_partial_identity'] = any(
             item['name'] == 'diffusion.safetensors' and item['offset'] == CHUNK_BYTES
-            and item['etag'] == '"engine-fixture-v1"' for item in requests)
+            and item['etag'] == '"engine-fixture-v1"' for item in requests[before_resume:])
         checks['native_install_has_exact_receipt'] = (
             event['status'] == 'ok' and event['value']['installed'] is True and installed is not None
             and len(installed.files) == 4 and installed.plan_digest == selected_plan.digest)

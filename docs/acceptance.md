@@ -83,4 +83,58 @@ Finish the provider contract scenarios and settings/schema/import review, then p
 
 Approve and pin Witch provenance, asset hashes and redistribution terms, together with all SDK/Qt/codec notices. The default release character is Witch; private local assets remain excluded until this approval is recorded in `assets/manifest.json`. Build the production directory bundle and `Amika Setup.exe`. On a clean Windows 10 19041+ / Windows 11 x64 machine without Python, Node, or developer tools, test installation, resumed setup, all configured features, optional engine setup, retained data on upgrade, owned shutdown, and explicit user-data removal on uninstall. Existing external engines must survive shutdown.
 
+The [frozen codec audit](release-codecs.md) identifies both FFmpeg builds and
+the release work for each one.
+
+### Prototype installer upgrade check (Clean-Windows VM Runbook)
+
+Use a clean standard-user Windows 10 19041+ or Windows 11 x64 VM (without
+system Python, Node.js, or Electron) and copy the two compiled LGPL installers
+from `.local/vm-test-kit/`:
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `Amika Prototype Setup 0.0.9.exe` | `af5b351efcb37b2f44aae53b7fa91f22e4fe84b500274a0c8629998d334d9512` |
+| `Amika Prototype Setup 0.1.0.exe` | `a4c0719505ede2e1fb08ffd1d155098606624afabdefd8ceb963e7de7f7a3ee6` |
+| Installed `Amika.exe` (`0.0.9` / `0.1.0` LGPL bundle) | `d57962a5a8e1d8cba65776d63ed8bb4b66a8b1a0fae01cc3ce0e044664fd0a37` |
+
+Both installers share AppId `{95A862BF-6F5C-48A2-BB95-5D131D06E91A}`, install
+to `%LOCALAPPDATA%\Programs\AmikaPrototype`, and store data in
+`%LOCALAPPDATA%\AmikaPythonPrototype`. Record the VM Windows build
+(`(Get-CimInstance Win32_OperatingSystem).BuildNumber`) before starting.
+
+1. **Fresh install (`0.0.9`) & resumed Setup:** Run `Amika Prototype Setup 0.0.9.exe`
+   at the default path. Verify the Installed Apps entry (`0.0.9`), desktop
+   shortcut, and Start Menu shortcut. Launch from a shortcut, save the language,
+   close Setup at the next step, reopen via shortcut and confirm it resumes at
+   that step. Close Amika and record hashes with PowerShell below.
+2. **In-place upgrade (`0.0.9 -> 0.1.0`):** With Amika closed, run
+   `Amika Prototype Setup 0.1.0.exe` over the default path. Confirm Installed
+   Apps shows a single entry at `0.1.0`, `settings.json` and `setup-progress.json`
+   hashes are unchanged, and launching from the shortcut resumes Setup at the
+   saved step. Also run the read-only offline doctor from PowerShell:
+   `& "$env:LOCALAPPDATA\Programs\AmikaPrototype\Amika.exe" --setup-doctor --data-dir "$env:LOCALAPPDATA\AmikaPythonPrototype"`.
+3. **Running-app uninstall block:** With upgraded Amika still open, start
+   uninstall from Installed Apps. Confirm Windows prompts to close Amika, cancel
+   the uninstall, and verify Installed Apps and `Amika.exe` remain intact.
+4. **Uninstall keeping data (default No):** Close Amika and uninstall via
+   Installed Apps. Verify the Installed Apps entry, program directory, and
+   shortcuts are removed. Choose **No** at the prototype data prompt and confirm
+   `settings.json` and `setup-progress.json` still match their recorded hashes.
+5. **Uninstall removing data (Yes) & external isolation:** Create a sentinel
+   file in `%LOCALAPPDATA%\Amika\keep.txt` (simulating a separate folder),
+   reinstall `0.1.0`, and uninstall choosing **Yes**. Confirm
+   `%LOCALAPPDATA%\AmikaPythonPrototype` is removed while
+   `%LOCALAPPDATA%\Amika\keep.txt` survives untouched. Silent uninstall
+   preserves data; if removal fails, uninstall stops and leaves remaining files
+   so the user can retry.
+
+PowerShell hash check commands inside the guest VM:
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath ".\Amika Prototype Setup 0.0.9.exe", ".\Amika Prototype Setup 0.1.0.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath "$env:LOCALAPPDATA\Programs\AmikaPrototype\Amika.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath "$env:LOCALAPPDATA\AmikaPythonPrototype\settings.json", "$env:LOCALAPPDATA\AmikaPythonPrototype\setup-progress.json"
+```
+
 The source chat plan in `migration-plan.md` records the current Witch-only character scope. Its historical instruction to update/archive the original repository is superseded by this chat's read-only boundary. Project helper files are allowed by the current explicitly invoked creation skills, and this separate repository uses the standard `src/amika` layout.

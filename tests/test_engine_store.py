@@ -260,7 +260,7 @@ def test_seven_unknown_proof_byte_preserves_fence_until_exact_cleanup(tmp_path, 
         result = original(root, **kwargs)
         if "proofs" in root.parts:
             count += 1
-            if count == 3:
+            if count == 1:
                 unknown = root / "unknown.bin"
                 unknown.write_bytes(b"preserve")
         return result

@@ -61,6 +61,25 @@ def test_widget_construction_load_and_values_have_no_io(app, monkeypatch):
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+def test_vision_controls_load_defaults_and_preserve_localized_draft(forms):
+    form = forms.form('vision')
+    form.load(empty_settings())
+    defaults = {'screenRegion': [0, 0, 1280, 720],
+        'minInferenceIntervalMs': 2000, 'freshnessMs': 5000,
+        'screenChangeThreshold': 3.0, 'webcamChangeThreshold': 5.0,
+        'screenMaxWidth': 1280, 'screenJpegQuality': 80, 'webcamJpegQuality': 80}
+    assert form.values()['vision'] == defaults
+    form.screen_region[0].setValue(-1920)
+    form.vision_controls['webcamChangeThreshold'].setValue(7.5)
+    form.vision_controls['screenJpegQuality'].setValue(65)
+    revision = form.revision
+    forms.set_language('id')
+    assert form.dirty and form.revision == revision
+    assert form.values()['vision'] == {**defaults, 'screenRegion': [-1920, 0, 1280, 720],
+        'webcamChangeThreshold': 7.5, 'screenJpegQuality': 65}
+    assert 'vision' not in form.skip_values()
+
+
 def test_reloading_one_form_preserves_other_dirty_draft_and_key(forms):
     forms.load(document())
     voice, hearing = forms.form('voice'), forms.form('hearing')

@@ -53,12 +53,13 @@ def _directory_api():
 
 
 @contextmanager
-def _windows_directory(path):
+def _windows_directory(path, *, share_write=False):
     """Pin a plain directory node against replacement until this handle closes."""
     api = _directory_api()
     # FILE_LIST_DIRECTORY makes directory sharing checks participate; an
     # attributes-only handle permits competing write and rename operations.
-    handle = api.CreateFileW(str(path), 0x1 | 0x80, 0x1, None, 3,
+    sharing = 0x1 | 0x2 if share_write else 0x1
+    handle = api.CreateFileW(str(path), 0x1 | 0x80, sharing, None, 3,
                              0x00200000 | 0x02000000, None)
     if handle is None or handle == ctypes.c_void_p(-1).value:
         error = ctypes.get_last_error()
@@ -91,7 +92,7 @@ def _pin_directory(path):
 
 
 @contextmanager
-def _pin_cache(root, *, create=False):
+def _pin_cache(root, *, create=False, writable_ancestors=False):
     """Pin ancestry before cache creation and hold it through owned-node removal."""
     if os.name != "nt":
         if root.resolve() != root:
@@ -102,8 +103,9 @@ def _pin_cache(root, *, create=False):
         return
     with ExitStack() as pins:
         for path in (*reversed(root.parents), root):
+            options = {'share_write': True} if writable_ancestors and path != root else {}
             try:
-                pins.enter_context(_windows_directory(path))
+                pins.enter_context(_windows_directory(path, **options))
             except FileNotFoundError:
                 if not create:
                     raise
@@ -111,7 +113,7 @@ def _pin_cache(root, *, create=False):
                     path.mkdir(exist_ok=False)
                 except FileExistsError:
                     pass
-                pins.enter_context(_windows_directory(path))
+                pins.enter_context(_windows_directory(path, **options))
         yield
 
 

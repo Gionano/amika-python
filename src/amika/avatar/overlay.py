@@ -10,7 +10,7 @@ import time
 from OpenGL.GL import GL_FRAMEBUFFER, glBindFramebuffer, glViewport
 from PySide6.QtCore import QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QOpenGLContext, QSurfaceFormat
-from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from .overlay_editor import EditableOverlay
 
 from .binding import CubismModel, import_binding
 from .model import ModelDescriptor, ModelValidationError, validate_model
@@ -54,7 +54,7 @@ def exclude_from_capture(hwnd: int) -> dict:
             "physical_capture_verified": False}
 
 
-class AvatarOverlay(QOpenGLWidget):
+class AvatarOverlay(EditableOverlay):
     ready = Signal()
     failed = Signal(str)
     lease_released = Signal(object)
@@ -96,7 +96,6 @@ class AvatarOverlay(QOpenGLWidget):
         self._closing = False
         self._gl_context = None
         self._samples = []
-        self._drag = None
         self._timer = QTimer(self)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self.update)
@@ -279,17 +278,6 @@ class AvatarOverlay(QOpenGLWidget):
                 "samples": self._samples,
                 "full_animation_parity": False,
                 "multi_monitor_dpi_verified": False}
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-
-    def mouseMoveEvent(self, event):
-        if self._drag is not None:
-            self.move(event.globalPosition().toPoint() - self._drag)
-
-    def mouseReleaseEvent(self, event):
-        self._drag = None
 
     def closeEvent(self, event):
         self._closing = True

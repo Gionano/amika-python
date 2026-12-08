@@ -138,6 +138,53 @@ def test_only_matching_activation_with_a_new_frame_can_show_avatar(proxy_fixture
     assert seen["activated"] == [True] and proxy.isVisible()
 
 
+def test_tray_presentation_requires_ack_and_keeps_the_active_renderer(proxy_fixture):
+    proxy, process, _, seen = proxy_fixture()
+    ready(proxy, process)
+    assert proxy.presentation is None and not proxy.set_presentation(visible=False, click_through=False)
+    assert proxy.activate()
+    process.emit(activated(process.commands[-1]["id"], 2))
+    proxy._poll()
+    assert proxy.presentation == (True, False)
+    assert proxy.set_presentation(visible=False, click_through=True)
+    command = process.commands[-1]
+    assert command["kind"] == "presentation" and proxy.presentation_pending and proxy.isVisible()
+    assert not proxy.set_presentation(visible=True, click_through=False)
+    hidden = {"visible": False, "click_through": True, "edit_mode": False}
+    process.emit(RendererEvent("presentation_ack", {"id": "stale", **hidden}))
+    proxy._poll()
+    assert proxy.presentation_pending and proxy.isVisible()
+    process.emit(RendererEvent("presentation_ack", {"id": command["id"], **hidden}))
+    proxy._poll()
+    assert proxy.presentation == (False, True) and not proxy.isVisible() and not proxy.presentation_pending
+    assert proxy.render_ready and not process.stopped and seen["activated"] == [True]
+    assert proxy.set_presentation(visible=True, click_through=True, edit_mode=True)
+    assert not proxy.edit_mode
+    process.emit(RendererEvent("presentation_ack", {"id": process.commands[-1]["id"],
+                                                    "visible": True, "click_through": True, "edit_mode": True}))
+    proxy._poll()
+    assert proxy.isVisible() and proxy.presentation == (True, True) and proxy.edit_mode and not seen["failed"]
+
+
+def test_caption_coalesces_stream_updates_and_clear_uses_only_one_pending_slot(proxy_fixture):
+    proxy, process, _, _ = proxy_fixture()
+    assert not proxy.set_caption('before activation')
+    ready(proxy, process)
+    assert proxy.activate()
+    process.emit(activated(process.commands[-1]['id'], 2))
+    proxy._poll()
+    assert proxy.set_caption('first') and proxy.set_caption('latest')
+    proxy._poll()
+    sent = process.commands[-1]
+    assert sent['kind'] == 'caption' and sent['text'] == 'latest'
+    assert proxy.set_caption('interrupted') and proxy.set_caption('')
+    proxy._poll()
+    assert process.commands[-1] == sent
+    process.emit(RendererEvent('caption_ack', {'id': sent['id']}))
+    proxy._poll()
+    assert process.commands[-1]['kind'] == 'caption' and process.commands[-1]['text'] == ''
+
+
 def test_superseded_activation_ack_cannot_show_current_selection(proxy_fixture):
     proxy, process, _, seen = proxy_fixture()
     ready(proxy, process)

@@ -5,6 +5,12 @@ defaults off for each chat window. Opening chat or enabling the checkbox alone
 starts no capture, provider discovery or transcription request. Voice output and
 Automatic conversation retain their independent opt-ins.
 
+Use **Mute microphone** in the Amika tray or press **Ctrl+Alt+Shift+M** to
+mute both push-to-talk and hands-free. The command cancels outstanding voice
+input and preserves the Microphone and Hands-free checkboxes. Unmuting allows
+only the inputs you had enabled. The tray shows the registered shortcut when
+Windows assigns a fallback.
+
 The separate default-off **Hands-free** control can use that same Microphone
 opt-in for automatic speech detection. Its admitted PCM segments enter this
 STT/chat pipeline after native listener cleanup. Pressing Hold to talk first

@@ -1,6 +1,6 @@
 # Migration status
 
-Updated: 2026-11-27 (Asia/Jakarta).
+Updated: 2026-12-07 (Asia/Jakarta).
 
 Current character scope: **Witch only**. Other character models and the Hiyori
 default candidate are retired. Earlier multi-character measurements below remain
@@ -31,8 +31,8 @@ historical evidence. The Witch-only checkpoint precedes the latest engine work.
 - Existing deliverables include the Python 3.11 environment, native setup/overlay, core worker/lifecycle, settings schemas and atomic DPAPI transactions/recovery, five provider adapters, audio probes, migration helpers, 298-file parity inventory, and prototype packaging. These are partial ports and development evidence.
 - `../my waipu` remains read-only. The latest audit differs from its retained 298-file baseline: **299 files**, added `server/tests/bootstrap.test.js`, changed `src/bootstrap.js`, unchanged HEAD and changed Git status. The baseline was preserved; no reference application/tests were executed or reference files modified here. Its historical managed ComfyUI idle-stop failure is separate from this migration.
 - Development data, reports, native fixtures, caches, and bundle output use ignored repository paths; the PAP section records one failed-test path exception and its blocked cleanup. No configured live provider was contacted, microphone recorded, optional model installed, or private avatar bundled.
-- `D:/OpenAmika` is now an explicitly requested supplementary read-only reference. The latest replacement repository instructions retain Python-authored runtime and native UI; the proposed Cubism.js renderer switch was not implemented. Neither reference application was run, and no existing user state or private assets were imported.
-- Latest overall scope estimate is **about 85% (81–89% range)**. Packaged BGE CPU diagnostic installation, reopen, and same-catalog binary replacement passed. ComfyUI Setup and PAP integration passed fixtures. Existing ComfyUI assets passed real Qwen generation, external and managed PAP restart recovery, and prompt-scoped cancellation. Native Setup review passed for the schema-4 candidate. BGE default catalog acceptance, real ComfyUI Setup installation and reopen, physical device checks, distribution provenance and clean Windows release acceptance remain open. Earlier estimates below are historical.
+- `<openamika-ref>` is now an explicitly requested supplementary read-only reference. The latest replacement repository instructions retain Python-authored runtime and native UI; the proposed Cubism.js renderer switch was not implemented. Neither reference application was run, and no existing user state or private assets were imported.
+- The most recent overall scope estimate was **about 85% (81–89% range)**, recorded before the later desktop controls and physical Vision checks below. Packaged BGE CPU diagnostic installation, reopen, and same-catalog binary replacement passed. ComfyUI Setup and PAP integration passed fixtures. Existing ComfyUI assets passed real Qwen generation, external and managed PAP restart recovery, and prompt-scoped cancellation. Native Setup review passed for the schema-4 candidate. BGE default catalog acceptance, real ComfyUI Setup installation and reopen, remaining physical device checks, distribution provenance and clean Windows release acceptance remain open.
 
 ## Completed in this continuation
 
@@ -1835,7 +1835,7 @@ production deadlines did not change. The final exact PAP batch passes all
 ### Failed-test path exception and cleanup
 
 A failed storage test accidentally resolved `Path.root` as the application root
-and wrote eight fixture files under `C:\pap` at **2026-11-15 01:28:06 UTC**. The
+and wrote eight fixture files under `<drive-root>\pap` at **2026-11-15 01:28:06 UTC**. The
 root admission bug is fixed with PathLike/AppPaths distinction and drive-root /
 traversal rejection; corrected isolated storage tests pass. The user explicitly
 approved deleting those exact fixtures and only the empty directories. Automatic
@@ -1960,7 +1960,7 @@ fixture acquisition race; its exact fresh retry passed, as did both later comple
 chat-vision batches. The original failure/retry logs are
 `.local/pytest-chat-preferences-{shared-final,deadline-retry}.log`.
 
-The approved eight-file `C:\pap` cleanup remains blocked by automatic approval
+The approved eight-file `<drive-root>\pap` cleanup remains blocked by automatic approval
 review with **"blocked by policy"**. No cleanup or policy workaround occurred;
 the earlier exact file inventory remains applicable.
 
@@ -2878,11 +2878,11 @@ Overall migration remains **about 85% (81–89% range)**.
 
 ## 2026-11-26: D: storage, BGE Setup and Memory lifecycle
 
-- Development storage for this run is isolated under `D:/AmikaMigration`.
+- Development storage for this run is isolated under `<local-staging>`.
   The BGE CPU snapshot contains the six exact catalog files, including the
   **2,271,145,830-byte** `pytorch_model.bin`. All sizes and SHA256 hashes matched
   the reviewed revision. The acquisition report is
-  `D:/AmikaMigration/bge-cpu-20261126/model-acquisition.json`, SHA256
+  `<local-staging>/bge-cpu-20261126/model-acquisition.json`, SHA256
   `e942ad149c6c022669de5d0edb0f0bb0363b88ac426993a09b930f4c5d1f676b`.
 - `src/amika/setup/engine_install.py` gates BGE selection on verified interpreter
   startup, model and script admission, child readiness, and complete owned
@@ -2909,7 +2909,7 @@ Overall migration remains **about 85% (81–89% range)**.
   vectors. The two requests took **2.594 s** and **0.344 s**. The Job stopped
   and the 19,858-file runtime stage was removed. The snapshot and original
   source artifacts remain on D: for reuse. The report is
-  `D:/AmikaMigration/bge-cpu-20261126/verification-fixed-01/report.json`, SHA256
+  `<local-staging>/bge-cpu-20261126/verification-fixed-01/report.json`, SHA256
   `ec43a08c79d7989fcb07d531d3e10334e181b9d6cf8baef16c92a9b8e835c748`.
 
 ### Verification
@@ -2917,18 +2917,18 @@ Overall migration remains **about 85% (81–89% range)**.
 - **487 targeted tests passed** on D: across installer/Qt (107), Memory (69), and
   BGE startup/verifier/service (311). Reports are `setup-tests-install-06.xml`,
   `memory-tests-bge-regressions-20261126-02.xml`, and
-  `startup-cache-tests-01.xml` under `D:/AmikaMigration`.
+  `startup-cache-tests-01.xml` under `<local-staging>`.
 - Ruff, the D: Windows prototype rebuild, bundle audit and isolated frozen
   Doctor passed. All **44** engine checks matched between source and frozen.
   Report SHA256 `0829ebe8fb2b120911ec549842e53f786ebc80cfa259f17ba1a20f31b6aafff86`.
   Executable SHA256 `a5240d6f15d67a29e8b2521b1973cf2537e5e7c4ffc6e926debb951e9353e2f2`.
-  The build is at `D:/AmikaMigration/prototype-20261126/cache-fixed-dist/Amika/Amika.exe`.
+  The build is at `<local-staging>/prototype-20261126/cache-fixed-dist/Amika/Amika.exe`.
 
 To repeat the launch, verifier and standalone service fixtures from the repo,
 use a fresh test path on the selected drive:
 
 ```powershell
-.venv/Scripts/python.exe -B -m pytest tests/test_engine_bge_launch.py tests/test_engine_bootstrap.py tests/test_memory_embedding_service.py -q -p no:cacheprovider --basetemp=D:/AmikaMigration/startup-tests-new
+.venv/Scripts/python.exe -B -m pytest tests/test_engine_bge_launch.py tests/test_engine_bootstrap.py tests/test_memory_embedding_service.py -q -p no:cacheprovider --basetemp=<local-staging>/startup-tests-new
 ```
 
 ### Next concrete tasks
@@ -2962,7 +2962,7 @@ Overall migration remains **about 85% (81–89% range)**.
   device. The shipped catalog continues to block BGE activation.
 - **349 targeted tests passed** on D:. Reports are `core-final.xml`,
   `qt-final.xml` and `selected-provider-final.xml` under
-  `D:/AmikaMigration/bge-connection-20261126`. Four earlier mixed Qt fixture
+  `<local-staging>/bge-connection-20261126`. Four earlier mixed Qt fixture
   failures were corrected by running installer operations on the worker, as
   Setup does. Ruff, the prototype build, bundle audit and frozen Doctor passed.
   All **64** source and frozen Engine and Memory probe checks matched.
@@ -2972,13 +2972,13 @@ Overall migration remains **about 85% (81–89% range)**.
   samples timed out at the existing **300 ms** budget. A separate request with
   a longer diagnostic deadline returned a normalized query vector. The owner
   stopped the Job and removed the 19,858-file runtime stage. Report
-  `D:/AmikaMigration/bge-cpu-20261126/verification-owned-01/report.json`, SHA256
+  `<local-staging>/bge-cpu-20261126/verification-owned-01/report.json`, SHA256
   `452c6f365966c9531fc6c0380bb07f11075829a25ae1476545bc470489da0598`.
 
 Run the connection test from the repository root with a fresh D: test path:
 
 ```powershell
-.venv/Scripts/python.exe -B -m pytest tests/test_memory_embedding_service.py -k native_job_starts_standalone -q -p no:cacheprovider --basetemp=D:/AmikaMigration/bge-peer-test-new
+.venv/Scripts/python.exe -B -m pytest tests/test_memory_embedding_service.py -k native_job_starts_standalone -q -p no:cacheprovider --basetemp=<local-staging>/bge-peer-test-new
 ```
 
 Next, resolve CPU query latency and run the reviewed install, reopen and
@@ -3000,8 +3000,8 @@ upgrade flow before enabling the CPU candidate in the shipped catalog.
   disk and ranking work. The timeout regression also verifies request cancellation,
   provider cleanup, and no query-cache publication on timeout. Both real runs
   removed their owned temporary environments. The reports are in
-  `D:/AmikaMigration/bge-cpu-20261126/thread-sweep-01/report.json` and
-  `D:/AmikaMigration/bge-cpu-20261126/managed-threads-01/report.json`.
+  `<local-staging>/bge-cpu-20261126/thread-sweep-01/report.json` and
+  `<local-staging>/bge-cpu-20261126/managed-threads-01/report.json`.
 - `src/amika/setup/engine_runtime.py` now lets a ready BGE plan open for review
   when the selected installation belongs to an older catalog. The fixture covers
   install, cancelled upgrade, preservation of the previous selection and files,
@@ -3009,7 +3009,7 @@ upgrade flow before enabling the CPU candidate in the shipped catalog.
   Real install and upgrade acceptance remain open. D: had about **7.22 GB**
   free against the current reviewed install estimate of **8.48 GB**.
 - **343 targeted tests passed** on D: (`core.xml` and `upgrade.xml` under
-  `D:/AmikaMigration/bge-queries-20261126`). The rebuilt Windows prototype,
+  `<local-staging>/bge-queries-20261126`). The rebuilt Windows prototype,
   bundle audit, Ruff, and isolated frozen Doctor passed. All **64** Engine and
   Memory checks matched between source and frozen reports. Prototype SHA256
   `00c89a6e1489c3481c99927986040017e5e5a17ffaa1fff54a7b9965555c312e`.
@@ -3017,7 +3017,7 @@ upgrade flow before enabling the CPU candidate in the shipped catalog.
 Repeat the focused checks with fresh D: fixture storage:
 
 ```powershell
-.venv/Scripts/python.exe -B -m pytest tests/test_engine_bge_launch.py tests/test_memory_conversation.py tests/test_engine_install.py -q -p no:cacheprovider --basetemp=D:/AmikaMigration/bge-query-test-new
+.venv/Scripts/python.exe -B -m pytest tests/test_engine_bge_launch.py tests/test_memory_conversation.py tests/test_engine_install.py -q -p no:cacheprovider --basetemp=<local-staging>/bge-query-test-new
 ```
 
 Next, complete the real reviewed BGE install, reopen and upgrade with enough
@@ -3048,16 +3048,16 @@ estimate remains about **85% (81–89% range)**.
   runtime, service and model bytes. Both reopens recreated the runtime from
   the saved selection in the diagnostic process. The run did not exercise a
   download through Setup, a full app restart, or the Windows installer.
-  Report `D:/AmikaMigration/bge-real-01/report-native-arch.json`, SHA256
+  Report `<local-staging>/bge-real-01/report-native-arch.json`, SHA256
   `d9dee11655f764547d65569c8452a3fc3246536405b9fb79cb961e43c13ea6c9`.
 - **92 targeted tests passed**, and Ruff, the Windows prototype build, bundle
   audit, and frozen Doctor passed. All **44** engine fixture checks matched
-  between source and frozen. Evidence is under `D:/AmikaMigration/bge-real-01`.
+  between source and frozen. Evidence is under `<local-staging>/bge-real-01`.
   The prototype executable SHA256 is
   `a3a1493292c32869080d7c84136f744dd13eb4afe1f48944aa748ebb18a817f2`.
 
 ```powershell
-.venv/Scripts/python.exe -B -m pytest tests/test_engine_hardware.py tests/test_engine_plan.py tests/test_engine_runtime.py -q -p no:cacheprovider --basetemp=D:/AmikaMigration/bge-setup-test-new
+.venv/Scripts/python.exe -B -m pytest tests/test_engine_hardware.py tests/test_engine_plan.py tests/test_engine_runtime.py -q -p no:cacheprovider --basetemp=<local-staging>/bge-setup-test-new
 ```
 
 The BGE CPU catalog remains disabled by default. The next acceptance work is to
@@ -3079,10 +3079,10 @@ packaged app process. Binary upgrade and clean Windows release checks remain ope
   about **6 s** per pass. Both runs returned 768-dimensional normalized vectors
   with the same provider fingerprint and closed their owned service.
 - **285 targeted tests passed** with Ruff clean. Profiles, logs and the JUnit
-  report are under `D:/AmikaMigration/bge-reopen-20261127`. The standard
+  report are under `<local-staging>/bge-reopen-20261127`. The standard
   prototype build, bundle audit, and frozen Doctor passed, and all **44**
   engine fixture checks matched between source and frozen. The executable is
-  `D:/AmikaMigration/bge-reopen-20261127/prototype-final/dist/Amika/Amika.exe`,
+  `<local-staging>/bge-reopen-20261127/prototype-final/dist/Amika/Amika.exe`,
   SHA256 `72a075d9a91f42e78d2cb0f6dbec6e62ba72d3d05bc7779ff35a6e426aff823a`.
 - A frozen diagnostic build used Setup's native form and downloader to fill
   an empty D: cache with **52 pinned files (2,470,953,425 bytes)**. Windows
@@ -3099,7 +3099,7 @@ packaged app process. Binary upgrade and clean Windows release checks remain ope
 - This was a diagnostic build with an override for the exact pinned CPU
   catalog. The recovery used files downloaded by the initial run. Reports
   `install-report.json`, `recover-fixed-report.json`, and `reopen-report.json`
-  are under `D:/AmikaMigration/bge-reopen-20261127/packaged-acceptance`.
+  are under `<local-staging>/bge-reopen-20261127/packaged-acceptance`.
   The default catalog is still disabled. The uninterrupted empty-cache
   retest requires **8.48 GB** free. D: had about **4.06 GB** free after the
   standard prototype rebuild, and the command to reset the disposable
@@ -3109,7 +3109,7 @@ packaged app process. Binary upgrade and clean Windows release checks remain ope
 
 ```powershell
 $env:QT_QPA_PLATFORM = 'offscreen'
-.venv/Scripts/python.exe -B -m pytest tests/test_engine_environment.py tests/test_engine_bootstrap.py tests/test_engine_bge_launch.py tests/test_engine_install.py tests/test_engine_verify.py -q -p no:cacheprovider --basetemp=D:/AmikaMigration/bge-reopen-test-new
+.venv/Scripts/python.exe -B -m pytest tests/test_engine_environment.py tests/test_engine_bootstrap.py tests/test_engine_bge_launch.py tests/test_engine_install.py tests/test_engine_verify.py -q -p no:cacheprovider --basetemp=<local-staging>/bge-reopen-test-new
 ```
 
 ## 2026-11-27: managed BGE download deadlines
@@ -3118,7 +3118,7 @@ $env:QT_QPA_PLATFORM = 'offscreen'
   while transferring the 2,271,145,830-byte BGE weight. The 338,690,048-byte
   partial still matches its SHA256 ledger. A separate pinned-source range
   sample returned HTTP 206 at about 133 kB/s. Original evidence is at
-  `D:/AmikaMigration/bge-retest-20261127/packaged-acceptance`.
+  `<local-staging>/bge-retest-20261127/packaged-acceptance`.
 - `src/amika/setup/engine_runtime.py` now adds a bounded transfer allowance to
   the default install deadline, based on bytes in the reviewed plan.
   `src/amika/setup/engine_download.py` uses the same 64 KiB/s estimate for
@@ -3137,9 +3137,9 @@ $env:QT_QPA_PLATFORM = 'offscreen'
   returned a normalized 768-dimensional embedding. The child interpreter,
   pending transaction, and install lock were gone afterwards. The verifier
   request and startup model manifest remain in each owned work directory.
-  Reports are at `D:/AmikaMigration/bge-transport-20261127`.
+  Reports are at `<local-staging>/bge-transport-20261127`.
 - The post-fix frozen diagnostic also started a fresh public HTTPS download at
-  `D:/AmikaMigration/bge-budget-20261127`. Its command starts the separate reopen
+  `<local-staging>/bge-budget-20261127`. Its command starts the separate reopen
   after Setup installation succeeds. Logs are under
   `.local/bge-download-budget-20261127`. Public installation and reopen remain
   pending, and the default BGE catalog remains disabled.
@@ -3153,7 +3153,7 @@ $env:QT_QPA_PLATFORM = 'offscreen'
 ## 2026-11-27: portable ComfyUI archive inventory
 
 - Acquired the pinned **7-Zip 26.06** extractor and **2,018,444,114-byte**
-  ComfyUI v0.42.1 portable archive in `D:/AmikaMigration/comfy-portable-20261127`.
+  ComfyUI v0.42.1 portable archive in `<local-staging>/comfy-portable-20261127`.
   Both sizes and SHA256 digests match `assets/managed-engines.json`.
 - `scripts/inspect_comfyui_portable.py` verifies both catalog pins before
   opening the archive. It lists members with the owned 7-Zip process, rejects
@@ -3178,7 +3178,7 @@ $env:QT_QPA_PLATFORM = 'offscreen'
 
 ```powershell
 .venv/Scripts/python.exe -B -m pytest tests/test_comfyui_portable_inspection.py tests/test_engine_archive.py tests/test_engine_plan.py -q -p no:cacheprovider --basetemp=.local/pytest-comfyui-portable-new
-.venv/Scripts/python.exe -B scripts/inspect_comfyui_portable.py --archive D:/AmikaMigration/comfy-portable-20261127/ComfyUI_windows_portable_nvidia.7z --extractor D:/AmikaMigration/comfy-portable-20261127/7zr.exe --work-dir .local/comfy-audit-new
+.venv/Scripts/python.exe -B scripts/inspect_comfyui_portable.py --archive <local-staging>/comfy-portable-20261127/ComfyUI_windows_portable_nvidia.7z --extractor <local-staging>/comfy-portable-20261127/7zr.exe --work-dir .local/comfy-audit-new
 ```
 
 ## 2026-11-27: BGE public transfer recovery
@@ -3215,7 +3215,7 @@ $env:QT_QPA_PLATFORM = 'offscreen'
   Both reports passed. After exit there were zero owned interpreters or temporary
   environments, no pending BGE transaction and no install lock. The existing
   verifier request and model manifests remain available as diagnostic evidence.
-- Evidence on `D:/AmikaMigration/bge-budget-20261127`: `retry-report.json` SHA256
+- Evidence on `<local-staging>/bge-budget-20261127`: `retry-report.json` SHA256
   `296c6cb356373bee7fed72ad7cc2c0a7cb1293c6579dfd0562a4603066a9b50d` and
   `reopen-report.json` SHA256
   `4f6449ea73f2e65a709a2b111c7cba4f031a476c3ef6cef79143dcc1855b729b`.
@@ -3224,7 +3224,7 @@ $env:QT_QPA_PLATFORM = 'offscreen'
 ## 2026-11-27: packaged BGE binary replacement passed
 
 - Copied **4,980,470,640 bytes** from the verified installation into
-  `D:/AmikaMigration/bge-bin-20261127` and checked the copy against the source.
+  `<local-staging>/bge-bin-20261127` and checked the copy against the source.
   Ran the older frozen diagnostic, then replaced the executable and
   `_internal/base_library.zip` in the same application directory. The resulting
   371-file bundle matched the newer build byte for byte.
@@ -3248,7 +3248,7 @@ To repeat on the development host, use fresh destinations and allow enough
 space for a full copy plus temporary runtime materialization:
 
 ```powershell
-.venv/Scripts/python.exe -B .local/bge_binary_upgrade_20261127.py D:/AmikaMigration/bge-budget-20261127/data .local/bge-transport-20261127/dist/AmikaBgeAcceptance .local/bge-download-budget-20261127/dist/AmikaBgeAcceptance D:/AmikaMigration/bge-bin-new .local/bge-binary-upgrade-new
+.venv/Scripts/python.exe -B .local/bge_binary_upgrade_20261127.py <local-staging>/bge-budget-20261127/data .local/bge-transport-20261127/dist/AmikaBgeAcceptance .local/bge-download-budget-20261127/dist/AmikaBgeAcceptance <local-staging>/bge-bin-new .local/bge-binary-upgrade-new
 ```
 
 ## 2026-11-27: ComfyUI CPython 3.13 admission and GGUF node pins
@@ -3281,7 +3281,7 @@ space for a full copy plus temporary runtime materialization:
 
 - Verified the exact portable archive and extractor again. The existing owned
   Windows 7-Zip extraction path admitted **61,957 files**, **5,994 directories**,
-  and **4,444,541,117 expanded bytes** into `D:/AmikaMigration/cu-offline-20261127`.
+  and **4,444,541,117 expanded bytes** into `<local-staging>/cu-offline-20261127`.
 - The diagnostic admitted all **16** pinned GGUF node files and used the bundled
   pip with `--no-index`, `--no-deps`, and `--require-hashes` to install the two
   reviewed wheels into a separate directory in that stage. Embedded CPython
@@ -3324,7 +3324,7 @@ space for a full copy plus temporary runtime materialization:
   the new launcher and transport, followed by a CUDA session on the **RTX 5050
   Laptop GPU** that returned a validated **32 × 32 synthetic PNG**. No scoped
   process or listener remained afterwards.
-- The real-run reports are under `D:/AmikaMigration/cu-offline-20261127`.
+- The real-run reports are under `<local-staging>/cu-offline-20261127`.
   `integration-report.json` SHA256
   `eddce92b8cc0524042f69ca8170f242446c08e85a5998605541421b152e00674`.
   `integration-gpu-report.json` SHA256
@@ -3337,31 +3337,31 @@ space for a full copy plus temporary runtime materialization:
   Overall migration is **about 85% (81–89%)**.
 
 ```powershell
-$env:TEMP = 'D:/AmikaMigration/cu-test-temp'
+$env:TEMP = '<local-staging>/cu-test-temp'
 $env:TMP = $env:TEMP
 $env:QT_QPA_PLATFORM = 'offscreen'
-.venv/Scripts/python.exe -B -m pytest tests/test_engine_comfyui.py tests/test_engine_archive.py tests/test_engine_install.py tests/test_engine_runtime.py tests/test_engine_plan.py tests/test_pap_managed_providers.py tests/test_pap_runtime.py tests/test_memory_embedding_service.py -q -p no:cacheprovider --basetemp=D:/AmikaMigration/pytest-comfy-integration-new
+.venv/Scripts/python.exe -B -m pytest tests/test_engine_comfyui.py tests/test_engine_archive.py tests/test_engine_install.py tests/test_engine_runtime.py tests/test_engine_plan.py tests/test_pap_managed_providers.py tests/test_pap_runtime.py tests/test_memory_embedding_service.py -q -p no:cacheprovider --basetemp=<local-staging>/pytest-comfy-integration-new
 .venv/Scripts/python.exe -B -m ruff check --no-cache src tests scripts
 ```
 
 ## 2026-11-27: staging the pinned ComfyUI model files
 
-- Moved the catalog-matched diffusion GGUF from `D:/AI Local Models` and the
-  catalog-matched BF16 VAE from the existing `D:/ComfyUI` tree into the
-  diagnostic stage at `D:/AmikaMigration/cu-offline-20261127/models`. Both
+- Moved the catalog-matched diffusion GGUF from `<local-models-dir>` and the
+  catalog-matched BF16 VAE from the existing `<local-comfyui>` tree into the
+  diagnostic stage at `<local-staging>/cu-offline-20261127/models`. Both
   destination files matched the catalog sizes and SHA256 digests after the move.
 - Started the **9,350,798,360-byte** public download for
   `models/text_encoders/qwen3vl_8b_int8_convrot.safetensors` in that stage.
   The user interrupted it. The **1,908,904,169-byte** partial file and its
   source sidecar were removed at the user's request. No transfer was active.
 - The user identified the complete encoder at
-  `D:/qwen3vl_8b_int8_convrot.safetensors`. `Get-FileHash -Algorithm SHA256`
+  `<local-models-root>/qwen3vl_8b_int8_convrot.safetensors`. `Get-FileHash -Algorithm SHA256`
   and the file length both match the catalog pin. Copied and verified it in
   the stage, preserving the original at the root of D:.
 - All three staged models passed size, SHA256 and header checks, and the
   reference PAP workflow mapped to the exact staged filenames. Ruff passed on
   `.local/comfy-integrated-smoke-20261127/model_probe.py`. The preflight report
-  is `D:/AmikaMigration/cu-offline-20261127/pap-preflight-3941d172c06c-report.json`.
+  is `<local-staging>/cu-offline-20261127/pap-preflight-3941d172c06c-report.json`.
   The model-backed run is pending. Windows reported 97% commit usage with
   **945,254,400 bytes** of headroom and a fixed page file configuration when
   the preflight finished. Next, run the staged PAP smoke when the host has
@@ -3381,7 +3381,7 @@ $env:QT_QPA_PLATFORM = 'offscreen'
   `da94c6441e2cde7c71de41f5742df886189ddb91b73228f9d4505a31a4ca5f16`.
   The run confirmed owned shutdown and a subsequent process check found no
   scoped Python child. The image and report are under
-  `D:/AmikaMigration/cu-offline-20261127/pap-model-f6d0a758f010*`.
+  `<local-staging>/cu-offline-20261127/pap-model-f6d0a758f010*`.
 - `assets/managed-comfyui-candidate.json` pins the three existing models, the
   portable ComfyUI archive, its extractor, the GGUF node, two overlay wheels
   and source terms. Its metadata closure covers 33 distributions for the
@@ -3459,7 +3459,7 @@ $env:QT_QPA_PLATFORM = 'offscreen'
 
 ## 2026-11-27: ComfyUI offline Setup preflight on D:
 
-- The user approved `D:/AmikaMigration/comfyui-real-setup-20261127` as the
+- The user approved `<local-staging>/comfyui-real-setup-20261127` as the
   isolated test root. The diagnostic seeded and verified all eight non-model
   artifacts from existing local sources, totaling **2,019,683,103 bytes**.
   Its transport rejects fallback downloads.
@@ -3607,3 +3607,784 @@ $papTests = @(Get-ChildItem -LiteralPath tests -Filter 'test_pap_*.py' -File | F
 $env:QT_QPA_PLATFORM = 'offscreen'
 .venv/Scripts/python.exe -B -m pytest tests/test_avatar_import_store.py tests/test_avatar_recovery.py tests/test_avatar_recovery_integration.py tests/test_avatar_snapshot.py tests/test_avatar_snapshot_wire.py tests/test_avatar_selection_store.py tests/test_avatar_settings_runtime.py tests/test_avatar_settings_form.py tests/test_settings_avatar.py tests/test_setup_avatar_settings.py tests/test_setup_renderer.py -q -p no:cacheprovider --basetemp=.local/pytest-witch-import-integration-new
 ```
+
+## 2026-11-27: native Photos / PAP tray action
+
+- Native chat opened from Setup or `--chat` registers an Amika icon when the
+  notification area is available. The English/Indonesian Photos / PAP action
+  shares the chat button's opt-in and settings cleanup gate. It opens or
+  restores the existing photo dialog. Chat shutdown removes the tray icon.
+- A source probe used Qt's Windows platform and obtained valid tray geometry
+  from the shell. A programmatic menu action reused one dialog across two
+  opens, and shutdown hid both surfaces and stopped the owned workers. The
+  isolated data directory was never created. The frozen build was not tested.
+- **482 tests passed** in 47.33 seconds across PAP, chat preferences, Setup and
+  the launcher. Ruff passed. The typed-photo fixture timed out on the first
+  focused run and passed on the instrumented retry and in the broader suite.
+- Overall migration remains **about 85% (81–89%)**. Next, expose Settings,
+  Vision monitor and Exit through the tray and verify owned shutdown from it.
+  Managed ComfyUI Setup installation and reopen remain deferred.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+$papTests = @(Get-ChildItem -LiteralPath tests -Filter 'test_pap_*.py' -File | ForEach-Object FullName)
+.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider --basetemp=.local/pt-reg-new $papTests tests/test_chat_preferences.py tests/test_setup_gui.py tests/test_launcher.py
+```
+
+## 2026-11-27: native tray Settings, Vision monitor and Exit
+
+- The native tray menu now exposes Settings, Vision monitor, Photos / PAP and
+  Exit in English and Indonesian. The first three use the existing chat
+  controls and honor their settings and opt-in gates. Settings and Photos
+  restore their existing dialogs. Opening the monitor leaves capture idle.
+- Exit closes the app's main window. A Setup fixture verified that the command
+  closes both the wizard and its chat. A direct-chat subprocess verified that
+  the real launcher exits and joins the owned worker after the menu action.
+- A source probe on Qt's Windows platform obtained valid shell tray geometry,
+  triggered all three window commands, and exited through the tray with owned
+  shutdown confirmed. Frozen and clean-machine acceptance remain open.
+- **548 regression tests passed** in 57.41 seconds across chat, PAP, Setup and
+  Vision. The five final tray checks also passed, including cancellation of an
+  explicitly started screen capture fixture on Exit. Ruff passed.
+- Overall migration remains **about 85% (81–89%)**. The next desktop item is
+  adding tray controls for the active Witch overlay. Managed ComfyUI Setup
+  installation and reopen remain deferred.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+$papTests = @(Get-ChildItem -LiteralPath tests -Filter 'test_pap_*.py' -File | ForEach-Object FullName)
+.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider --basetemp=.local/st-reg-new $papTests tests/test_chat_preferences.py tests/test_chat_gui.py tests/test_setup_gui.py tests/test_launcher.py tests/test_vision_monitor_gui.py tests/test_vision_monitor_presence.py tests/test_vision_session.py
+```
+
+## 2026-11-27: Witch overlay tray controls
+
+- The Amika tray exposes **Show Witch** and **Click-through** for the current
+  activated overlay, both from Setup's chat and from standalone avatar mode.
+  It waits for the active renderer's acknowledgment before updating its checks.
+  Hidden overlays pass pointer input through while they continue rendering.
+  Showing the same overlay restores its click-through setting. A replacement
+  renderer starts visible and draggable.
+- The Windows source probe used the previously selected Witch fixture and the
+  compatibility renderer. Five acknowledged states matched the native layered
+  window's input flag. The PID and HWND stayed constant, frames advanced, and
+  tray Exit confirmed owned cleanup. The new controls have not been exercised
+  on a rebuilt frozen artifact or with a physical mouse drag.
+- **353 regression tests passed** in 62.60 seconds on the final run, and Ruff
+  passed. Earlier runs hit timing failures in the existing typed-photo and
+  renderer-start fixtures. Both fixtures passed in the final run.
+- Overall migration remains **about 85% (81–89%)**. The next desktop item is
+  saving monitor-relative overlay bounds and restoring them at startup. Managed
+  ComfyUI Setup installation and reopen remain deferred.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+.venv/Scripts/python.exe -B -m pytest tests/test_avatar_proxy.py tests/test_avatar_render_process.py tests/test_avatar_session.py tests/test_avatar_session_recovery.py tests/test_setup_gui.py tests/test_launcher.py tests/test_chat_preferences.py tests/test_pap_runtime.py tests/test_pap_chat.py -q -p no:cacheprovider --basetemp=.local/wt-verified-new
+```
+
+## 2026-11-27: monitor-relative Witch placement
+
+- Setup and standalone avatar launches read placement before activating Witch.
+  A completed drag saves logical bounds relative to the most-overlapped work
+  area. The private `desktop/avatar-placement.json` records hashed monitor IDs and
+  merges updates atomically on a background worker. Loading or repositioning a
+  renderer programmatically leaves the saved preferences intact.
+- A disconnected monitor falls back to the primary monitor's saved bounds or
+  its bottom-right corner. Bounds fit the current work area, and the missing
+  monitor's record remains available for a future startup. Malformed placement
+  files are preserved. Fixtures cover negative origins, output reordering,
+  fallback, and late notifications from retired renderers.
+- The Windows source probe ran the real Witch model. With a seeded disconnected
+  monitor record it opened at `[65, 80, 420, 620]`. A scripted Qt drag saved
+  `[135, 108, 420, 620]` while the renderer held its cache pins. A separate
+  process restored those exact bounds. Both launches confirmed owned shutdown.
+  The initial data-root save was blocked by the renderer's directory pin. A
+  Windows regression exercises replacement in the corrected desktop subfolder.
+  Physical monitor changes, mixed DPI and the frozen build remain unverified.
+- **371 regression tests passed** in 44.43 seconds with the corrected path.
+  Ruff and the whitespace check passed.
+- Overall migration remains **about 85% (81–89%)**. Next, add native shortcut
+  fallbacks for the tray commands. Managed ComfyUI Setup installation and
+  reopen remain deferred.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+.venv/Scripts/python.exe -B -m pytest tests/test_avatar_placement.py tests/test_avatar_proxy.py tests/test_avatar_render_process.py tests/test_avatar_session.py tests/test_avatar_session_recovery.py tests/test_setup_gui.py tests/test_native_renderer_cli.py tests/test_launcher.py tests/test_display_launcher.py -q -p no:cacheprovider --basetemp=.local/wp-final-new
+```
+
+## 2026-11-27: native Windows shortcut fallbacks
+
+- Ported the reference's three built-in shortcuts in their original fallback
+  order. Microphone mute cancels owned push-to-talk and hands-free work while
+  preserving opt-ins. The edit shortcut toggles click-through on the visible
+  Witch overlay. The visibility shortcut uses the active renderer's acknowledged
+  state. The tray displays the assigned keys and provides the same commands.
+- A Qt Windows probe reserved `Ctrl+Alt+E` separately, selected
+  `Ctrl+Alt+Shift+E`, delivered a synthetic `WM_HOTKEY` through the real
+  dispatcher and verified release of Amika's registration. The separately
+  owned registration stayed active. Physical key input and the frozen build
+  remain open. Earlier attempts exposed the actual `MSG` field and event type;
+  both are covered by the final fixture.
+- **232 regression tests passed** in 24.69 seconds. Ruff and the whitespace
+  check passed.
+- Next in the original desktop plan are custom shortcut overrides and the
+  rest of edit-mode positioning and resizing. Managed ComfyUI Setup remains
+  deferred.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+.venv/Scripts/python.exe -B -m pytest tests/test_desktop_shortcuts.py tests/test_desktop_power.py tests/test_chat_preferences.py tests/test_hearing_gui.py tests/test_voice_input_gui.py tests/test_setup_gui.py tests/test_launcher.py tests/test_native_renderer_cli.py -q -p no:cacheprovider --basetemp=.local/hk-verified-new
+```
+
+## 2026-11-27: custom Windows shortcut overrides
+
+- Chat from Setup, direct chat, and standalone avatar mode accept the
+  reference `shortcuts.json` fields from the selected data directory or
+  `DESKTOP_SHORTCUTS_PATH`. The three reference environment overrides take
+  precedence over valid file preferences. The worker reads the chosen file
+  off the GUI thread. No file is created on first use. Explicit empty fallback
+  lists are honored, duplicate combinations are skipped, and microphone mute
+  leaves `Ctrl+Shift+M` unregistered.
+- The Windows source probe occupied a preferred key from the environment and
+  verified that the custom file fallback `Ctrl+Alt+Shift+F21` registered,
+  dispatched a synthetic `WM_HOTKEY`, and was released on exit. The separate
+  binding and selected file were preserved. Physical key input and the frozen
+  build remain separate checks.
+- **236 regression tests passed** in 31.93 seconds. Ruff and the whitespace
+  check passed.
+- Next in the original desktop plan is full edit-mode positioning and resizing.
+  Managed ComfyUI Setup remains deferred.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+.venv/Scripts/python.exe -B -m pytest tests/test_desktop_shortcuts.py tests/test_desktop_power.py tests/test_chat_preferences.py tests/test_hearing_gui.py tests/test_voice_input_gui.py tests/test_setup_gui.py tests/test_launcher.py tests/test_native_renderer_cli.py -q -p no:cacheprovider --basetemp=.local/hk-custom-new
+```
+
+## 2026-11-27: Witch overlay edit mode
+
+- The tray and the original edit shortcut now toggle a separate edit mode.
+  It enables the move grip and eight resize handles, temporarily overrides
+  click-through, and restores the previous setting on exit. Both renderer
+  backends share the same pointer editor. Resize uses the reference Witch
+  portrait ratio. Existing saved sizes remain usable until resized. Completed
+  edits and the reset command save through the current per-monitor store.
+- The Windows source probe ran the real Witch model with the compatibility
+  renderer. Scripted Qt gestures moved it from `[750, 206, 420, 620]` to
+  `[720, 181, 420, 620]`, resized it to `[720, 181, 378, 576]`, and reset it to
+  `[1484, 376, 420, 640]`. The probe verified the saved reset, restored native
+  click-through, and confirmed the renderer PID and HWND stayed constant
+  through exit. Physical pointer input, mixed DPI, and frozen-build checks
+  remain open.
+- **499 regression tests passed** in 51.30 seconds. Ruff and the whitespace
+  check passed.
+- Next in the original desktop plan is native overlay captions. Managed
+  ComfyUI Setup remains deferred.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+.venv/Scripts/python.exe -B -m pytest tests/test_avatar_overlay_editor.py tests/test_avatar_overlay.py tests/test_avatar_proxy.py tests/test_avatar_render_process.py tests/test_avatar_display_protocol.py tests/test_avatar_display_check.py tests/test_setup_gui.py tests/test_avatar_session_recovery.py tests/test_avatar_placement.py tests/test_native_renderer_cli.py tests/test_launcher.py tests/test_desktop_shortcuts.py -q -p no:cacheprovider --basetemp=.local/witch-editor-new
+```
+
+## 2026-11-27: native Witch overlay captions
+
+- Witch shows up to three lines of the current visible assistant reply,
+  including text-only turns, plus brief microphone mute notices. The plain
+  caption is mouse-transparent, follows the overlay size, and clears after
+  6.5 seconds. Stopped or invalidated turns clear their caption, and an active
+  reply stays bound to its original renderer. Rendering captions has no effect
+  on speech acknowledgment or memory evidence.
+- The renderer accepts bounded text and acknowledges each update. The proxy
+  retains one in-flight update and coalesces any newer text to the latest value.
+  Caption text stays out of renderer reports.
+- A Windows source probe opened the existing real Witch model with the
+  compatibility renderer. The caption accepted literal markup as plain text,
+  rendered within the overlay, expired on its actual timer, and the owned
+  renderer shut down cleanly. Frozen-build verification remains open.
+- **372 regression tests passed** in 53.02 seconds. Ruff and the whitespace
+  check passed.
+- Next in the original desktop plan is optional Windows startup. Managed
+  ComfyUI Setup remains deferred.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+.venv/Scripts/python.exe -B -m pytest tests/test_avatar_caption.py tests/test_chat_gui.py tests/test_chat_preferences.py tests/test_avatar_proxy.py tests/test_avatar_render_process.py tests/test_avatar_overlay_editor.py tests/test_speech_playback.py tests/test_voice_chat_gui.py tests/test_avatar_playback_relay.py tests/test_setup_gui.py -q -p no:cacheprovider --basetemp=.local/witch-caption-new
+```
+
+## 2026-11-27: optional Start with Windows
+
+- Chat opened from the normal packaged launcher has a bilingual tray toggle.
+  It starts off and reads the current-user Windows Run entry on a worker when
+  the menu opens. The entry points to the quoted Amika executable and uses the
+  default app data. Source, isolated-data and diagnostic
+  launches omit the toggle. Windows Startup settings can independently disable
+  the registered item.
+- A confirmed toggle can add or remove the matching command. Foreign or malformed
+  values are preserved, and a failed update refreshes the checked state. The
+  prototype installer asks its bundled executable to remove its own entry
+  during uninstall.
+- **213 regression tests passed** in 31.35 seconds. The Windows check used the
+  native mutex and command-line parser with a registry fixture. Ruff and the
+  whitespace check passed.
+- A fresh PyInstaller directory bundle passed the bundle audit and the isolated
+  Setup launch and shutdown smoke test. The executable also rejected uninstall
+  cleanup combined with an explicit data directory. The Windows startup
+  registry was untouched during checks. Real sign-in and installer uninstall
+  remain open. ISCC was unavailable.
+- Next, complete the normal **Start Amika / Mulai Amika** path so returning
+  users can start chat and Witch together from validated saved settings.
+  Managed ComfyUI Setup remains deferred.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+.venv/Scripts/python.exe -B -m pytest tests/test_windows_startup.py tests/test_launcher.py tests/test_setup_gui.py tests/test_chat_preferences.py tests/test_chat_gui.py tests/test_desktop_shortcuts.py tests/test_desktop_power.py tests/test_native_renderer_cli.py tests/test_display_launcher.py -q -p no:cacheprovider --basetemp=.local/startup-regression
+```
+
+## 2026-11-27: Start Amika and Setup page layout
+
+- **Start Amika / Mulai Amika** checks the saved Chat configuration and
+  credential binding locally, validates the saved Witch selection, and opens
+  chat after the renderer activates. Errors keep Setup visible with a retry
+  button. A successful start records its checkpoint against the settings and
+  avatar revisions without rewriting the settings document. Closing chat or
+  using tray Exit stops the owned companion and renderer.
+- Setup now builds only its hosted forms. The standalone provider editor was
+  created as an unmanaged wizard child and painted over the active page. A
+  Windows capture of the corrected summary is in
+  .local/setup-final-page.png. The standalone editor is available in Settings.
+- The renderer permits atomic child-file updates in cache ancestors on Windows
+  while retaining directory move protection and sealed snapshot pins.
+- **629 regression tests passed** in 90.48 seconds. Ruff and the whitespace
+  check passed. A Windows source probe used an isolated copy of real Witch
+  assets with local references, confirmed visible chat and Witch, saved the
+  checkpoint while Witch was rendering and exited through the tray.
+- A fresh PyInstaller bundle passed its audit. Windows UI Automation exercised
+  the actual **Mulai Amika** button on first start and reopen. Both runs showed
+  chat and Witch, hid Setup, and confirmed that the owned renderer stopped
+  when chat closed. The packaged app was launched with Windows-only PATH and
+  isolated data. No configured provider was contacted.
+- Next in the original plan is physical Windows audio acceptance, starting
+  with microphone intelligibility and speaker echo rejection. Clean-machine
+  installer acceptance remains open. Managed ComfyUI Setup remains deferred.
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+.venv/Scripts/python.exe -B -m pytest tests/test_setup_gui.py tests/test_setup_avatar_settings.py tests/test_settings_wizard.py tests/test_settings_form_widgets.py tests/test_settings_runtime.py tests/test_settings_forms.py tests/test_settings_crash_recovery.py tests/test_settings_probe_cli.py tests/test_settings_probe.py tests/test_avatar_physics.py tests/test_avatar_snapshot.py tests/test_avatar_render_process.py tests/test_avatar_session.py tests/test_avatar_session_recovery.py tests/test_chat_preferences.py tests/test_chat_gui.py tests/test_windows_startup.py tests/test_launcher.py tests/test_native_renderer_cli.py tests/test_desktop_power.py -q -p no:cacheprovider --basetemp=.local/start-layout-final
+```
+
+## 2026-11-28: Windows microphone and echo test
+
+- Source and frozen audio doctors configured Windows Voice Capture DMO in
+  single-channel AEC mode. Both silent WASAPI probes confirmed 4,800 rendered
+  frames including the final pause, zero endpoint padding and worker shutdown.
+  **443 audio, chat and desktop power regression tests passed** in 36.88 seconds.
+- Source and frozen preparation admitted the same locally synthesized speech
+  fixture and matched its PCM hash. Both preparations left capture storage
+  uncreated. An audible frozen Qt/DMO run then saved two 9.92-second WAVs in
+  ignored local storage and confirmed capture-worker shutdown on both takes.
+- Both recordings peaked at about 0.0011 normalized RMS across 512-sample
+  packets and produced no voice-detector events in offline replay. The
+  operator heard the speaker fixture and missed the speaking cue. A read-only
+  Windows Core Audio check afterward also found the default microphone muted.
+  The two recordings establish device I/O and cleanup. Echo rejection and
+  microphone intelligibility remain unverified.
+- Repeat the quiet and speaking takes after the operator unmutes the
+  microphone. Then check live interruption and device switching. Reports
+  are stored under .local/audio-acceptance-20261128 and the development
+  bundle's isolated .local directory.
+
+### Unmuted retest
+
+- The frozen Qt/DMO probe completed both takes after the operator unmuted the
+  microphone. The operator confirmed speaking during the first playback.
+  The replay report classifies takes by the observed condition. Both capture
+  workers shut down cleanly.
+- Quiet playback produced zero voice starts or interruption events. Its peak
+  512-sample RMS was 0.0082, below the 0.055 voice threshold. The speaking
+  take peaked at 0.1872 and produced one start and one interruption trigger
+  when replayed through the proactive gate. This establishes usable level
+  separation for the tested speaker and microphone setup.
+- The replay uses nominal sample timing and produced no complete speech
+  segment before the recording ended. Live interruption with WASAPI,
+  speech intelligibility, and device switching remain separate checks.
+
+## 2026-11-28: Windows screen capture and exclusion
+
+- The source Vision monitor captured a 240 by 120 physical-pixel region
+  using the real Windows GDI worker. It observed the underlying owned window
+  with exclusion enabled, and its own overlapping monitor when exclusion
+  was disabled. A color change reached the in-memory fixture provider.
+  Closing the last monitor cleared the context and released the capture
+  thread and provider. The probe saved a metrics-only report at
+  .local/vision-device-20261128/native-monitor.json.
+- Witch's source and bundled display probes verified a 420 by 620
+  framebuffer at device pixel ratio 1.0. With exclusion active, GDI returned
+  all 260,400 background pixels. Affinity, geometry, and native shutdown were
+  verified. The two direct PowerShell launches of the bundled diagnostic
+  reported renderer exits before sampling. Two no-console launches with
+  redirected output passed, including one from the repository working
+  directory. The direct-shell failure remains unexplained.
+- **953 regression tests passed** in 23.49 seconds. Source and bundled
+  Vision monitor fixtures each passed 17 checks with all owners closed.
+  The physical screen probe used only owned fixture windows. No screen
+  images were saved, camera was opened, or configured provider contacted.
+- Native inventory returned four camera entries. Next is capture and
+  cleanup for an explicitly selected camera, then device-change behavior.
+  Microphone follow-up is deferred at the user's request.
+
+## 2026-11-28: Integrated Camera and device changes
+
+- The selected Integrated Camera delivered a frame, stopped, and delivered
+  another frame after reopening through the source native capture worker.
+  Both captures released their workers and cleared their frame queues.
+  The checks kept frames in memory and wrote a result-only local report.
+- The webcam worker now observes Windows camera inventory changes and Qt
+  active-device changes. It retires capture if the selected identity
+  disappears or is replaced. Connecting another camera leaves a matching
+  session active. Reopening the selected camera takes a fresh capture owner.
+- **758 vision and desktop capture regression tests passed** in 13.84
+  seconds. The final capture-worker run passed **49 tests**, including
+  removal, explicit reopening, active-device replacement, and cleanup of
+  the inventory watcher. Ruff and the whitespace check passed.
+- The rebuilt bundle passed its audit and all **17** Vision fixture checks.
+  Its real continuous camera test delivered one admitted frame to the
+  loopback fixture before app shutdown timed out. A no-capture run shut
+  down cleanly. The subsequent continuous and fresh-inspection tests
+  timed out waiting for a frame. The packaged physical reliability and
+  shutdown cause remain open.
+- The shutdown investigation reproduced the hang in source after the
+  capture worker had stopped and `main()` had returned. The native stack
+  showed `QGuiApplication` waiting on its thread pool during teardown.
+  Bypassing Qt's conversion of the Integrated Camera's CPU-backed NV12
+  frames allowed the app to exit. Vision now uses the existing PyAV
+  dependency for that conversion, including padded planes and color metadata.
+- **759 vision and desktop capture regression tests passed** in 14.43
+  seconds. The rebuilt bundle passed its audit. Source and rebuilt-bundle
+  Vision fixture runs each passed **17/17** checks with all owners closed.
+  Reports are under `.local/webcam-debug-20261128/vision-nv12-source` and
+  `vision-nv12-frozen-final`.
+- One source run and two runs of the rebuilt bundle each selected the real
+  Integrated Camera in the Vision monitor, delivered an in-memory JPEG to
+  the loopback fixture, and exited with code 0 after closing the monitor and
+  chat. The source trace also confirmed camera, capture-thread, and Vision
+  session shutdown. Reports are under `.local/webcam-debug-20261128` in
+  `packaged-webcam-p0c0i51_`, `packaged-webcam-3jjopxky`, and
+  `packaged-webcam-qs9zijzv`, respectively. An initial traced attempt
+  failed before opening the camera (`packaged-webcam-mgtoia3j`).
+- Physical USB hotplug was skipped at the user's request because no external
+  webcam is available. Microphone follow-up remains deferred.
+
+## 2026-11-28: Packaged physical screen capture
+
+- Two runs of the rebuilt `Amika.exe` captured the exact 240 by 120 physical
+  pixel region behind the overlapping Vision monitor at 96 DPI. Windows capture
+  affinity and window overlap were verified. The local loopback fixture received
+  both expected colors from the owned window. Reports contain only test results.
+- Closing the last monitor stopped requests. Reopening it within the same chat
+  resumed the selected region with a new frame. With Continuous turned off,
+  **Inspect now** sent exactly one newly captured image and kept Continuous off.
+  Both processes exited with code 0. An earlier harness run expected the reopened
+  monitor to start idle. The corrected harness verifies the retained selection.
+- **129 owning Vision tests passed** in 4.29 seconds. The physical reports are
+  `.local/vision-device-20261128/packaged-screen-satt5r4q/report.json` and
+  `.local/vision-device-20261128/packaged-screen-9p4hf9g6/report.json`.
+- Windows listed the built-in and virtual cameras. Mixed-DPI and multiple-monitor
+  acceptance remain open.
+
+Rerun the packaged screen check from the repository root on this workstation:
+
+```powershell
+$env:QT_QPA_PLATFORM = 'windows'
+.\.venv\Scripts\python.exe -B .local/vision-device-20261128/probe-packaged-screen.py .local/webcam-debug-20261128/bundle/dist/Amika/Amika.exe
+```
+
+## 2026-11-28: Packaged release preflight
+
+- The current PyInstaller bundle passed its file audit. Its native
+  `--settings-probe` passed **33/33** checks with isolated data and Windows-only
+  PATH. It verified resumption at the earliest unfinished Setup step, optional
+  skip and restart, DPAPI, and cleanup of all native windows and workers.
+  The report is `.local/release-preflight-20261128/setup-fixture/report.json`.
+- The packaged `--display-doctor` observed one display at DPR 1.0. See
+  `.local/release-preflight-20261128/display.json`. Mixed-DPI acceptance
+  requires a different display configuration.
+- Next release check is compiling the prototype Inno Setup installer and
+  testing install, upgrade and uninstall in a clean Windows environment.
+  The Inno Setup compiler and Windows Sandbox were unavailable on this host.
+
+## 2026-11-28: Prototype installer and lifecycle
+
+- Verified the official Inno Setup 6.7.4 download against its published SHA-256
+  and Authenticode signature, then set up the compiler in portable mode under
+  `.local/installer-validation-20261128`. It compiled `packaging/amika.iss`
+  using the existing audited bundle. The prototype installer is
+  `.local/installer-validation-20261128/prototype/Amika Prototype Setup.exe`
+  (83,746,370 bytes). The compile log is `compile-prototype.log` in the same
+  validation directory.
+- The isolated host lifecycle passed **22/22 checks**. A fixture install and
+  a versioned 0.1.0 to 0.1.1 upgrade each matched all **450** bundle files and
+  opened Setup with Windows-only PATH. Upgrade preserved settings and Setup
+  progress byte for byte. Uninstall called the startup cleanup hook, removed
+  the installed files and fixture shortcuts, and preserved application data.
+- Fixture installers used a separate app ID, repository-local shortcuts and
+  no Add or Remove Programs entry. The upgrade changed a fixture version file
+  while exercising the same app bundle. The report is
+  `.local/installer-validation-20261128/lifecycle-qgq9m6c5/report.json`.
+  Rerun it with `.venv/Scripts/python.exe -B` and
+  `.local/installer-validation-20261128/probe-installer-lifecycle.py`.
+- **47 launcher, Setup and Windows startup tests passed** in 45.94 seconds.
+  Next is the standard install, upgrade and uninstall on clean Windows.
+  The release also needs the explicit user-data removal flow and approved
+  Witch redistribution.
+
+## 2026-11-28: Clean Windows upgrade preparation
+
+- Built a 0.0.9 baseline installer from the earlier Companion Start bundle.
+  The existing 0.1.0 installer carries the later bundle. Both bundles passed
+  the file audit and their `--doctor` checks with Windows-only PATH. The
+  installers share the standard prototype application ID and directory, and
+  contain different `Amika.exe` binaries for the upgrade check.
+- Both installers are in `.local/installer-validation-20261128/prototype`.
+  The baseline compile log is `clean-windows/compile-baseline.log` under the
+  same validation directory.
+
+| Installer | Installer SHA-256 | Installed `Amika.exe` SHA-256 |
+|---|---|---|
+| `Amika Prototype Setup 0.0.9.exe` | `DEFA8F4AF4B6427A27F05E3BC726E9AFE4174501F9918EC85CC35C2D404D264D` | `AD4C57AD4E4E2E18F3429F2FD5002E2BD1F02BCCA340123F7A29B195ED7A0FC8` |
+| `Amika Prototype Setup.exe` (0.1.0) | `CEB00388666A4B7B8CD2C5CCFB9A05281C8331B238AD38136535CEB479127A47` | `86CAF52E6A6B35C1E762A616114C735FB5D49096DC7572C74E0671024982427F` |
+
+- Clean Windows execution is pending. Follow the steps in `docs/acceptance.md`
+  when a clean guest is available.
+
+## 2026-11-28: Standard installer on the development host
+
+- The standard 0.0.9 and 0.1.0 installers passed **27/27 checks** on this Windows
+  PC. Both installed at the default per-user path. The Installed Apps entry
+  showed the expected version, and both Windows shortcuts targeted the
+  installed `Amika.exe`.
+- The baseline saved the language in the native Setup UI and advanced to
+  Avatar. Upgrade replaced `Amika.exe` with the verified 0.1.0 binary and
+  preserved settings and Setup progress byte for byte. The upgraded executable
+  opened directly at Avatar and both launches exited with code 0. The probe
+  resolved the desktop shortcut target and launched it with an explicit
+  repository-local data directory.
+- Uninstall invoked the startup cleanup hook and removed the temporary
+  program directory, Windows shortcuts and Installed Apps entry. The isolated
+  Settings and Setup files survived byte for byte. The report and installer
+  logs are under `.local/installer-validation-20261128/standard-host-tuuaemu0`.
+- The clean Windows release check and the explicit user-data removal option
+  were pending at this host checkpoint.
+
+## 2026-11-28: Optional prototype data removal
+
+- The interactive uninstaller asks about data after the normal uninstall
+  confirmation. **No** is the default. Silent uninstalls preserve data.
+  **Yes** removes only the current Windows user's default
+  `%LOCALAPPDATA%\AmikaPythonPrototype` folder. The frozen helper accepts no
+  path argument. It rejects redirected root or ancestor directories and removes
+  nested links by handle without entering their targets. The launcher marker
+  prevents removal while Amika is running. A failure stops uninstall so the
+  user can retry with any remaining data in place.
+- **55 targeted tests passed** in 57.06 seconds. The final bundle passed its file
+  audit and **33/33** Settings fixture checks. Its default-data startup smoke
+  passed with isolated Local AppData, and its frozen removal command rejected an
+  alternate data directory. Evidence is in `.local/uninstall-data-20261128`.
+- The isolated Inno fixture passed **33/33 checks** for cancel, keep, remove,
+  silent uninstall, and locked-file failure. It used the same dialog and
+  command with a frozen helper pointed at disposable data. The adjacent
+  `Amika` folder survived every case. Locked data kept the fixture installed
+  for retry. The report is
+  `.local/uninstall-data-20261128/uninstall-e2e-w33keug9/report.json`.
+- Rerun the native fixture with `.venv/Scripts/python.exe -B` and
+  `.local/uninstall-data-20261128/probe-uninstall-choices.py`.
+- The current prototype installer is
+  `.local/uninstall-data-20261128/prototype-final/Amika Prototype Setup.exe`.
+  Its SHA-256 is `64A5B920AFAA6BB711969248A72B83FDDA630E9C32A80E7C79B1105EFDC3D7D4`.
+  Its bundled `Amika.exe` SHA-256 is
+  `1C93AB70AC8A7F4B0711969AF45990842B10C40F43ACD03196110BB094D5233E`.
+- The clean Windows release check remains open.
+
+## 2026-11-28: Updated standard installer on Windows 11
+
+- The unmodified 0.0.9 baseline and current 0.1.0 installers passed **31/31**
+  host lifecycle checks. Upgrade installed the current binary, preserved the
+  repository-local data hashes and reopened at the saved Avatar step.
+- A silent uninstall attempt with the upgraded Amika open stopped with the
+  running-app message. The app, installed binary, registration and test data
+  remained available. After Amika closed, silent uninstall removed the test
+  program directory, both shortcuts and the Installed Apps entry while
+  preserving the isolated data.
+- The report and logs are under
+  `.local/installer-validation-20261128/standard-host-9x_s4d2y`. Replay with
+  `probe-standard-host-upgrade.py` in that validation directory, passing the
+  Windows desktop and Start Menu Programs folders and the current installer
+  from the previous section.
+- No clean Windows guest was available. Clean release acceptance still needs
+  the install, resume, upgrade and uninstall checks in `docs/acceptance.md`.
+
+## 2026-11-29: Bundled third-party notices
+
+- The prototype carries notices and metadata for **20 wheel distributions**.
+  Verification matched **39 wheel notice files** byte for byte and checked
+  the CPython, PyInstaller and PyOpenGL licenses under `_internal/notices`.
+  The PyOpenGL notice came from the hash-verified 3.1.10 PyPI source archive.
+- The bundle audit rejected the older incomplete bundle. A separate copy of the
+  new metadata also failed after one license was removed. The rebuilt archive
+  excludes the developer-only Pytest and Pygments modules that the previous
+  build carried.
+- The frozen bundle passed **88 fixture checks** across Settings, voice,
+  Vision and Foto/PAP with isolated paths and Windows-only PATH. Reports and
+  notice verification are under `.local/release-notices-20261129`.
+- Rerun the audit with `.venv/Scripts/python.exe -B scripts/check_bundle.py`
+  against `.local/release-notices-20261129/bundle/dist/Amika`.
+- The current prototype installer is
+  `.local/release-notices-20261129/prototype/Amika Prototype Setup.exe`
+  (81,381,389 bytes), SHA-256
+  `500BCC74DFED5814847E2E29DB615DCEDE9E502DDC4EC1CD4B553F12BD68461A`.
+  The bundled `Amika.exe` SHA-256 is
+  `E78E8DF0F44CE4609D235D63D41BBA8AD2C7C5406D0DC25CB9AD7446FBDB92DA`.
+- Clean Windows acceptance and redistribution review remain open. The Qt
+  wheels declare LGPL/GPL options and supply the commercial notice file.
+  The release still needs the applicable Qt and codec texts and obligations,
+  Cubism notices and Witch redistribution approval.
+
+## 2026-11-29: Frozen codec redistribution audit
+
+- Clean-Windows execution was skipped for this pass at the user's request.
+  Clean-machine release acceptance remains open.
+- Inspected both FFmpeg families in the current prototype. **12 FFmpeg DLLs**,
+  both x264/x265 DLLs and the Qt media plug-in matched their installed wheel
+  RECORD hashes. Isolated DLL loads verified the exact paths and codec lookup.
+- PyAV's FFmpeg 8.0.1 loads both x264 and x265. The dependency release patch
+  moved them from the GPL list to the version-3 list, accounting for the
+  LGPLv3 license string. Qt's independent FFmpeg 9.0.1 reports LGPLv2.1+
+  and exposes neither encoder. See [the codec audit](docs/release-codecs.md)
+  and `.local/release-codecs-20261129/codec-report.json`.
+- The existing bundle passed `scripts/check_bundle.py`. Next, validate a
+  pinned PyAV build with both external encoders disabled, and match the Qt
+  codec binaries to corresponding sources and notices.
+
+## 2026-11-29: Saved native Vision controls
+
+- The shared Setup and Settings Vision form now saves the default physical
+  screen region, continuous-analysis interval and freshness, per-source change
+  thresholds, screen JPEG width cap, and per-source JPEG quality. The native
+  width remains capped at 1,280 pixels and the height at 720. Existing
+  version-1 documents use the prior native defaults, including 80% quality.
+- Chat retires the previous capture and provider owners before applying saved
+  controls. Both continuous capture and fresh inspection use the saved encoding
+  options. Opening a new monitor after applying settings leaves both sources off
+  and camera discovery remains explicit.
+- **869 tests passed** in 43.85 seconds across settings persistence, Setup,
+  Chat settings propagation, Vision capture, and routing. Ruff passed. The
+  source Vision probe passed **17/17** fixture checks and the source Settings
+  probe passed **33/33**. Reports are in
+  `.local/vision-controls-source-90d4de55/report.json` and
+  `.local/settings-vision-controls-source-00d40e74/report.json`.
+- Verify in Setup or **Settings → Vision** by saving a region and JPEG quality,
+  reopening Settings, then opening the Vision monitor to confirm the saved
+  region and both Continuous controls off. For automated replay, follow
+  [the native Vision and Settings commands](docs/native-vision.md#verification-and-remaining-work).
+- Next, persist an explicitly selected camera and resolve it during explicit
+  discovery. This checkpoint covers source fixtures. Frozen and physical
+  acceptance for the new controls remain open.
+
+## 2026-11-29: Preferred camera persistence
+
+- **Find cameras** in Setup and Settings lists camera metadata on the settings
+  worker. Selecting a camera and saving writes its ID fingerprint in the existing
+  version-1 Vision section. **No preferred camera** clears that preference.
+- **Choose camera** in the Vision monitor matches the saved fingerprint against
+  the current inventory. Duplicate display names remain distinct. When the
+  saved camera is absent, the monitor waits for an explicit choice before enabling
+  inspection or continuous capture. Opening the monitor performs no discovery or
+  capture. Privacy settings still control monitor access.
+- **91 focused tests passed** on the final camera changes. Ruff passed. The
+  source Vision probe passed **17/17** and the source Settings probe passed
+  **33/33** fixture checks. Reports are in `.local/vision-camera-pref-26889fb6`
+  and `.local/settings-camera-pref-f5b8f82b`.
+- A wider run reported **862 passed and one Setup startup timeout**. The timed
+  standalone retry passed. Its trace showed the startup worker loading HTTPX's
+  certificate bundle. The preferred-camera tests used synthetic inventories.
+  Packaged and physical verification for the preference remains open.
+- Next, prepare the release codec replacement described in
+  [the codec audit](docs/release-codecs.md).
+
+## 2026-11-29: Windows PyAV codec candidate
+
+- Rebuilt PyAV 16.1.0 for CPython 3.11 x64 with stock FFmpeg 8.0.1 shared
+  libraries. The seven FFmpeg DLLs report LGPL 2.1 or later. Live encoder
+  lookup found no x264, x264rgb, or x265. The wheel also carries the exact
+  MSYS2 winpthreads DLL and its matching notice. The repaired wheel SHA-256 is
+  `8e5e422da1179b97adf7b2bd47b74bef0060b49aa7259ae676cec758bfc9d7be`.
+- **145 focused tests passed** with the replacement wheel. MP3, WAV, and Opus
+  PCM output and two NV12 camera RGB fixtures matched the development wheel
+  byte for byte. Test media are synthetic and independent of the candidate's
+  encoders. Reports are under `.local/codec-replacement-20261129`.
+- `scripts/build_prototype.ps1 -CodecCandidate` produced a separate Windows
+  directory bundle. The audit matched all bundled PyAV DLLs and extensions
+  to the staged build and rejected the previous x264/x265 bundle in candidate
+  mode. Frozen Voice and Vision each passed **17/17** checks with Windows-only
+  PATH and isolated data. The bundle and reports are under
+  `.local/codec-candidate-bundle`.
+- Matched the Qt copy's exported FFmpeg configuration to the Qt 6.12.0
+  Windows provisioning recipe for FFmpeg 9.0.1 and zlib 1.3.1. Next, finish
+  the Qt and zlib notices and corresponding-source materials. Production
+  installer and physical device acceptance remain open.
+- Rebuild using [the pinned codec recipe](docs/release-codecs.md#windows-pyav-codec-candidate).
+
+## 2026-12-07: Qt/FFmpeg/zlib notices and LGPL codec-candidate installer
+
+- Added pinned verbatim notices under `packaging/notices/`:
+  `Qt-6.12.0-LGPL-3.0-only.txt`, `Qt-6.12.0-GPL-3.0-only.txt` (`qt/qt5`
+  commit `ef25002ed292b132d1ed3246bfcee1d24a9cd966`),
+  `FFmpeg-9.0.1-COPYING.LGPLv2.1.txt`, `FFmpeg-9.0.1-LICENSE.md`
+  (`FFmpeg/FFmpeg` tag `n9.0.1`, commit `bf1b838f2ab88b4f8fd83443325c782ea0e0f7fa`),
+  `zlib-1.3.1-LICENSE.txt` (from SHA-1/SHA-256 verified `zlib-1.3.1.tar.gz` per
+  Qt `coin/provisioning/common/windows/zlib.ps1`), and
+  `CORRESPONDING_SOURCE.md` covering source URLs, commits, archive digests,
+  configure flags, pinned DLL hashes, and dynamic-relinking paths for Qt 6.12.0,
+  Qt FFmpeg 9.0.1, zlib 1.3.1, and the LGPL PyAV 16.1.0 / FFmpeg 8.0.1 candidate.
+- Centralized `STATIC_NOTICE_FILES` and `QT_FFMPEG_DLL_SHA256` (all five
+  `PySide6/*.dll` FFmpeg 9.0.1 binaries) in `scripts/check_bundle.py`, consumed
+  directly by `packaging/amika.spec`, and updated `THIRD_PARTY_NOTICES.md` and
+  `docs/release-codecs.md`.
+- Added `-IsccPath` support to `scripts/build_prototype.ps1` and built both the
+  LGPL codec-candidate directory bundle and prototype installer via
+  `./scripts/build_prototype.ps1 -CodecCandidate .local/codec-replacement-20261129/candidate -Installer -IsccPath .local/installer-validation-20261128/compiler/ISCC.exe`.
+  - Embedded `scripts/check_bundle.py --codec-candidate` passed; all 13 notice
+    files are present under `_internal/notices/` (`CORRESPONDING_SOURCE.md`,
+    `CPython`, `FFmpeg-PyAV` x4, `FFmpeg-Qt` x2, `PyInstaller`, `PyOpenGL`,
+    `Qt` x2, `zlib`).
+  - `.local/codec-candidate-bundle/dist/Amika/Amika.exe`: 9,687,833 B, SHA-256
+    `155cc2ca22625511fb9134c0296669551f6a6dab6f05345cd6a0b3351554f637`.
+  - `.local/codec-candidate-bundle/Amika Prototype Setup.exe`: 72,799,315 B,
+    SHA-256 `696eaa3d5f69447e09874e932cacff5cd3d8337041e2600d724be407378ee988`.
+- **Verification:** `pytest tests/test_bundle_notices.py tests/test_audio_decode.py tests/test_uninstall_data.py`
+  (**47 passed**); `ruff check scripts/check_bundle.py tests/test_bundle_notices.py`
+  passed.
+
+## 2026-12-07: Tracked codec audit, ported diagnostics, release-gate packaging, and probe fix
+
+- **Tracked live codec audit (`scripts/audit_codecs.py`, `tests/test_audit_codecs.py`, `docs/release-codecs.md`):**
+  Replaced the untracked `.local` script with a tracked strict-LGPL DLL auditor
+  supporting `--codec-candidate <dir>` (via `notices/BUILD.json`) and wheel
+  `RECORD` mode, running PyAV and Qt Multimedia in isolated child processes with
+  Windows-only `PATH`. Re-ran live on `.local/codec-candidate-bundle/dist/Amika/_internal`:
+  `codec_audit_valid: true`, `strict_lgpl: true`, `failures: []` (PyAV 8.0.1
+  `LGPL version 2.1 or later`, `avcodec-62-8273f2ab8d94099810d52b99382e50a0.dll`
+  SHA-256 `386dd3a6d0b098dd429c984821569ceadbf1558db28914532e97430eb004d957`;
+  Qt 9.0.1 `LGPL version 2.1 or later`, `PySide6/avcodec-63.dll` SHA-256
+  `fd6b08a07310d34a6be4349172557f5a234bd66420e28934b625b669a763ba2f`; zero
+  `libx264`/`libx264rgb`/`libx265` DLLs, imports, or encoders).
+- **Ported Python diagnostics (`scripts/check_privacy.py`, `tests/test_check_privacy.py`, `src/amika/setup/doctor.py`, `tests/test_setup_doctor.py`, `src/amika/__main__.py`, `docs/parity.csv`):**
+  - Ported `../my waipu/scripts/checkPrivacy.js` to `scripts/check_privacy.py`
+    (counts-only output, committable-file git listing, doc placeholder redaction,
+    UTF-8/UTF-16 decoding). Repo scan inspected 554 files (550 text, 4 binary;
+    62 flagged, mostly historical docs/notices).
+  - Ported `../my waipu/setup/doctor.js` to offline read-only
+    `src/amika/setup/doctor.py` (`writes_performed: false`) with `--setup-doctor`
+    and `--verify-hashes` launcher flags.
+- **Release-gated packaging and uninstall (`scripts/check_bundle.py`, `tests/test_bundle_notices.py`, `packaging/amika.iss`, `scripts/build_prototype.ps1`, `src/amika/desktop/uninstall_data.py`, `src/amika/__main__.py`):**
+  - Added `--release` gate in `scripts/check_bundle.py` requiring
+    `--codec-candidate`, `assets/manifest.json` `releaseApproved: true`,
+    non-empty `defaultAvatar`, and matching pinned asset SHA-256s (keeps
+    `release_accepted: false`). Negative check on the current candidate bundle
+    properly blocked on unapproved `assets/manifest.json`.
+  - Added `#ifdef ReleaseBuild` to `packaging/amika.iss` (`Amika Setup.exe`,
+    `%LOCALAPPDATA%\Amika`, `Local\Amika.Launcher`, `--remove-user-data`),
+    parameterized `uninstall_data.py` with `prototype=True/False`, added
+    `--remove-user-data` in `src/amika/__main__.py`, and wired `-Release` plus
+    automatic `scripts/audit_codecs.py` into `scripts/build_prototype.ps1`.
+- **Rebuilt candidate bundle and frozen verification:**
+  - `./scripts/build_prototype.ps1 -CodecCandidate .local/codec-replacement-20261129/candidate -Installer -IsccPath .local/installer-validation-20261128/compiler/ISCC.exe`
+    passed PyInstaller, `check_bundle.py`, live `audit_codecs.py`, and Inno Setup
+    (including the `engine_probe.py` fix below):
+    - `.local/codec-candidate-bundle/dist/Amika/Amika.exe`: 9,694,940 B, SHA-256
+      `d57962a5a8e1d8cba65776d63ed8bb4b66a8b1a0fae01cc3ce0e044664fd0a37`
+    - `.local/codec-candidate-bundle/Amika Prototype Setup.exe`: 72,803,553 B,
+      SHA-256 `a4c0719505ede2e1fb08ffd1d155098606624afabdefd8ceb963e7de7f7a3ee6`
+  - Frozen doctors on rebuilt `Amika.exe` (Windows-only `PATH`): **4/4 passed**
+    (`--doctor`, `--audio-doctor`, `--display-doctor`, `--setup-doctor`).
+  - Frozen fixture probes on rebuilt `Amika.exe` (Windows-only `PATH`,
+    `.local/verify-20261207/`): **12/12 passed** (251/251 checks across
+    `chat` 19/19, `voice` 17/17, `automation` 17/17, `input` 14/14, `hearing`
+    17/17, `vision` 17/17, `chat-vision` 11/11, `vision-commentary` 21/21,
+    `memory` 20/20, `pap` 21/21, `settings` 33/33, and `engine` 44/44).
+- **Fixed `--engine-probe` interruption boundary (`src/amika/setup/engine_probe.py`):**
+  Frozen `--engine-probe` initially failed at `stage = 'interruption'` (8/44)
+  because `EngineDownloader.download` now retries transient `httpx.NetworkError`
+  up to 12 times (`_MAX_TRANSFER_RETRIES`), causing single-fault injection to
+  auto-resume instead of hitting the interruption boundary. Updated
+  `engine_probe.py` to keep faulting `diffusion.safetensors` during
+  `stage == 'interruption'` (after first chunk on `offset == 0`, before chunk
+  on retries) and assert post-recovery resume requests in `stage == 'resume'`.
+  - Rebuilt frozen `--engine-probe` (Windows-only `PATH`,
+    `.local/verify-20261207/engine-probe-fixed/report.json`): **`valid: true`,
+    44/44 checks passed**.
+  - `pytest tests/test_engine_probe.py tests/test_engine_download.py tests/test_engine_install.py -q`:
+    **64 passed** (36.67 s).
+  - Focused new/edited suite (`test_bundle_notices.py`, `test_audit_codecs.py`,
+    `test_check_privacy.py`, `test_setup_doctor.py`, `test_uninstall_data.py`,
+    `test_launcher.py`): **30 passed** (13.64 s).
+  - `ruff check src tests scripts packaging/entrypoint.py`: **All checks passed!**
+  - Full `pytest -q --basetemp .local/pytest-20261207`: 16 pre-existing failures
+    recorded in `.pytest_cache/v/cache/lastfailed` (none in newly added or
+    modified modules; includes the previously noted Witch policy mismatch in
+    `test_avatar_production_probe.py`).
+  - Remaining non-code release gates (`assets/manifest.json` Witch approval and
+    hashes, clean-Windows VM install/upgrade/uninstall, physical hardware /
+    AEC / mixed-DPI / GPU checks, and BGE/ComfyUI real-engine acceptance)
+    remain open.
+
+## 2026-12-08: Green full test suite, privacy remediation, and Clean-Windows VM test kit
+
+- **Full test suite green (`tests/test_avatar_production_probe.py`, `tests/test_engine_bootstrap.py`, `tests/test_engine_store.py`, `tests/test_engine_bge_launch.py`):**
+  - Updated `test_avatar_production_probe.py` CLI fixtures to `Witch.model3.json`
+    for the Witch-only character policy.
+  - Aligned ambient environment scrubbing in `test_engine_bootstrap.py` with
+    `engine_verify._prepare_environment` (catching `*_KEY`, credential markers,
+    and `PYTHON*` overrides) and routed `verify_environment` /
+    `launch_verified_bge` / close calls in `test_engine_bootstrap.py` and
+    `test_engine_bge_launch.py` onto a worker thread so they satisfy
+    `engine_resources._worker_guard` when run after Qt tests in the same
+    process.
+  - Fixed `test_engine_store.py` proof-directory tamper injection to trigger on
+    the first `scan_tree` call (`EngineArchiveExtractor._seven`) so
+    `ArchiveOwnership.retry_cleanup` observes the injected byte.
+  - Complete serial suite across all **237 test files** (16 clean batches,
+    `QT_QPA_PLATFORM=offscreen`): **8,837 passed, 7 skipped, 0 failed, 0 errors**.
+  - `ruff check src tests scripts packaging/entrypoint.py`: **All checks passed!**
+- **Privacy remediation and scanner calibration (`scripts/check_privacy.py`, `tests/test_check_privacy.py`, 7 docs):**
+  - Redacted personal user-profile paths and local workstation drive paths from
+    `docs/cubism-js-provenance.md`, `docs/migration-plan.md`,
+    `docs/reference-native-contracts.md`, `docs/native-managed-engines.md`,
+    `docs/openamika-renderer-reference.md`, `CONTEXT.md`, and `STATUS.md` while
+    preserving all technical evidence and SHA-256 hashes.
+  - Calibrated `scripts/check_privacy.py` for standard OS `C:\Windows`
+    fallbacks, MSYS2 doc prefixes, upstream verbatim notices under
+    `packaging/notices/`, and RFC 2606 / synthetic fixture markers in `tests/`,
+    while keeping `machineIdentity`, `apiKey`, and `credentialLiteral` enforced
+    across all files.
+  - `.venv/Scripts/python.exe scripts/check_privacy.py`: exit **0**,
+    **554 files (550 text, 4 binary), `failing_files: 0`**.
+- **Packaged LGPL Vision verification & Clean-Windows VM test kit (`packaging/amika.iss`, `docs/acceptance.md`):**
+  - Parameterized `AppVersion` in `packaging/amika.iss` (`#ifndef AppVersion`,
+    default `0.1.0`) for reproducible `0.0.9 -> 0.1.0` upgrade builds.
+  - Frozen LGPL `Amika.exe --vision-probe` (Windows-only `PATH`,
+    `.local/verify-20261208/vision-probe/report.json`): **`valid: true` (17/17)**;
+    `--setup-doctor`: **`ok: true`**, `offline: true`, `writes_performed: false`.
+  - `scripts/check_bundle.py` (`prototype_bundle_valid: true`) and live
+    `scripts/audit_codecs.py` (`codec_audit_valid: true`, `strict_lgpl: true`)
+    passed on `.local/codec-candidate-bundle/dist/Amika`.
+  - Compiled Clean-Windows VM test kit under `.local/vm-test-kit/`
+    (`SHA256SUMS.txt`):
+    - `Amika Prototype Setup 0.0.9.exe`: SHA-256
+      `af5b351efcb37b2f44aae53b7fa91f22e4fe84b500274a0c8629998d334d9512`
+    - `Amika Prototype Setup 0.1.0.exe`: SHA-256
+      `a4c0719505ede2e1fb08ffd1d155098606624afabdefd8ceb963e7de7f7a3ee6`
+    - `Amika.exe`: SHA-256
+      `d57962a5a8e1d8cba65776d63ed8bb4b66a8b1a0fae01cc3ce0e044664fd0a37`
+  - Updated `docs/acceptance.md` with the Clean-Windows VM runbook and exact
+    hashes. `release_accepted: false` and `assets/manifest.json`
+    `releaseApproved: false` remain truthfully unaccepted until the fresh
+    Windows VM pass and Witch provenance/redistribution approval complete.
+

@@ -3,10 +3,10 @@
 from array import array
 from io import BytesIO
 import math
+from pathlib import Path
 from threading import Event
 import wave
 
-import av
 import pytest
 
 from amika.audio import decode as decoder
@@ -25,39 +25,21 @@ def wav(pcm, rate=SAMPLE_RATE, channels=1):
     return output.getvalue()
 
 
-def encoded(codec, container_format, *, streams=1):
-    """Encode the same synthetic 100 ms tone using the installed native codecs."""
-    output = BytesIO()
-    samples = array('h', (
-        round(9000 * math.sin(2 * math.pi * 440 * index / 48000))
-        for index in range(4800)
-    ))
-    with av.open(output, mode='w', format=container_format) as sink:
-        tracks = [sink.add_stream(codec, rate=48000) for _ in range(streams)]
-        for track in tracks:
-            track.layout = 'mono'
-        # The first mux opens every encoder. Configure all tracks before that
-        # point; changing another track's layout afterward violates its opened
-        # native encoder shape and can crash rather than raise a Python error.
-        for track in tracks:
-            frame = av.AudioFrame(format='s16', layout='mono', samples=len(samples))
-            frame.sample_rate = 48000
-            frame.planes[0].update(samples.tobytes())
-            for packet in track.encode(frame):
-                sink.mux(packet)
-        for track in tracks:
-            for packet in track.encode(None):
-                sink.mux(packet)
-    return output.getvalue()
+def tone_fixture(name):
+    # Synthetic 100 ms, 440 Hz mono tones, encoded with the PyAV 16.1.0
+    # development wheel. The same byte streams exercise decoder-only builds.
+    return (Path(__file__).with_name('fixtures') / 'audio' / name).read_bytes()
 
 
 @pytest.fixture(scope='module')
 def codec_data():
+    samples = array('h', (round(9000 * math.sin(2 * math.pi * 440 * index / 48000))
+                          for index in range(4800)))
     return {
-        'wav': encoded('pcm_s16le', 'wav'),
-        'mp3': encoded('libmp3lame', 'mp3'),
-        'opus': encoded('libopus', 'ogg'),
-        'vorbis': encoded('libvorbis', 'ogg'),
+        'wav': wav(samples.tobytes(), rate=48000),
+        'mp3': tone_fixture('tone.mp3'),
+        'opus': tone_fixture('tone-opus.ogg'),
+        'vorbis': tone_fixture('tone-vorbis.ogg'),
     }
 
 
@@ -158,7 +140,7 @@ def test_empty_wav_does_not_produce_an_empty_playback_packet():
 
 def test_multiple_actual_audio_streams_are_rejected():
     with pytest.raises(AudioDecodeError) as caught:
-        decode_audio(encoded('libopus', 'ogg', streams=2), 'opus')
+        decode_audio(tone_fixture('two-track-opus.ogg'), 'opus')
     assert caught.value.code == 'audio_stream_invalid'
 
 

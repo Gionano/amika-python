@@ -135,10 +135,13 @@ default speaker, and saves the processed microphone audio locally:
 dist/Amika/Amika.exe --audio-capture-probe --capture-seconds 10 --playback .local/audio-probe/far-end.wav --output .local/audio-probe/frozen-data/aec-speaker-test.wav --data-dir .local/audio-probe/frozen-data --report .local/audio-probe/frozen-capture.json
 ```
 
-The destination must be a new WAV under the explicitly selected `.local`
-storage, which is excluded from Git. A valid fixture and recorded frames are
-insufficient for speech echo acceptance. No microphone recording or spoken
-playback was run during this continuation; the user selected preparation only.
+Use a fresh WAV destination in isolated `.local` storage for each take. Confirm
+that the operator can hear the fixture in the speakers and that the default
+Windows microphone is unmuted. Record a quiet take and a speaking take at the
+same speaker volume. The speaking take checks whether the microphone path can
+pick up near-end speech. When both take levels stay at the noise floor, the
+quiet take alone provides no evidence of echo rejection. Keep recordings
+local and check intelligibility separately from voice-detector events.
 
 The DMO requires an active stream on the selected render endpoint. Qt and the
 probe select defaults. Before supporting other devices, map Qt endpoint IDs

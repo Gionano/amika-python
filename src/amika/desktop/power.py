@@ -29,7 +29,7 @@ class _MemoryInformation(ctypes.Structure):
     ]
 
 
-def _decode_message(message):
+def _read_message(message):
     """Copy one readable MSG supplied by Qt; never dereference its lParam."""
     if os.name != "nt" or isinstance(message, (bool, str, bytes)):
         return None
@@ -53,7 +53,12 @@ def _decode_message(message):
         copied = wintypes.MSG.from_buffer_copy(ctypes.string_at(address, length))
     except (OSError, TypeError, ValueError, OverflowError):
         return None
-    return int(copied.wParam) if copied.message == WM_POWERBROADCAST else None
+    return copied
+
+
+def _decode_message(message):
+    copied = _read_message(message)
+    return int(copied.wParam) if copied is not None and copied.message == WM_POWERBROADCAST else None
 
 
 class _PowerFilter(QAbstractNativeEventFilter):

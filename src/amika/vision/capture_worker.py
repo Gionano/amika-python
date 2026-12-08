@@ -4,8 +4,9 @@ import math
 import threading
 import time
 
-from .contracts import CaptureFrame, finite, valid_counter, valid_identity
-from .image import encode_image, image_dimensions
+from .contracts import (DEFAULT_JPEG_QUALITY, MAX_JPEG_HEIGHT, MAX_JPEG_WIDTH, CaptureFrame,
+                        finite, valid_counter, valid_identity)
+from .image import camera_image, encode_image, image_dimensions, validate_jpeg_options
 
 
 FAILURE_CODES = frozenset({'capture_failed', 'capture_invalid_image', 'capture_start_failed',
@@ -72,8 +73,11 @@ class _WebcamBackend:
             if cancelled.is_set():
                 return
             raise CaptureError('capture_start_failed')
-        devices = [device for device in QMediaDevices.videoInputs()
-                   if bytes(device.id()) == self.selection]
+        def selected_devices():
+            return [device for device in QMediaDevices.videoInputs()
+                    if bytes(device.id()) == self.selection]
+
+        devices = selected_devices()
         if cancelled.is_set():
             return
         if len(devices) != 1:
@@ -90,8 +94,8 @@ class _WebcamBackend:
             raise CaptureError('capture_device_unavailable')
         if cancelled.is_set():
             return
-        suitable = [value for value in formats if value.resolution().width() <= 1280
-                    and value.resolution().height() <= 720]
+        suitable = [value for value in formats if value.resolution().width() <= MAX_JPEG_WIDTH
+                    and value.resolution().height() <= MAX_JPEG_HEIGHT]
         chosen = max(suitable or formats,
                      key=lambda value: value.resolution().width() * value.resolution().height())
         loop = QEventLoop()
@@ -101,7 +105,7 @@ class _WebcamBackend:
             def __init__(self):
                 super().__init__()
                 backend.owner = self
-                self.camera = self.session = self.sink = self.timer = None
+                self.camera = self.session = self.sink = self.timer = self.inventory = None
                 self.lock = threading.Lock()
                 self.latest = None
                 self.failed = None
@@ -123,6 +127,12 @@ class _WebcamBackend:
                 # Conversion and encoding run when the owner's timer drains it.
                 self.sink.videoFrameChanged.connect(self.receive, Qt.ConnectionType.DirectConnection)
                 self.camera.errorOccurred.connect(self.error, Qt.ConnectionType.QueuedConnection)
+                self.inventory = QMediaDevices(self)
+                self.inventory.videoInputsChanged.connect(self.check_device, Qt.ConnectionType.QueuedConnection)
+                self.camera.cameraDeviceChanged.connect(self.check_device, Qt.ConnectionType.QueuedConnection)
+                self.check_device()
+                if self.failed is not None:
+                    return
                 self.timer = QTimer(self)
                 self.timer.setInterval(20)
                 self.timer.timeout.connect(self.poll)
@@ -148,6 +158,19 @@ class _WebcamBackend:
                 loop.quit()
 
             @Slot()
+            def check_device(self):
+                if cancelled.is_set() or self.retired or self.failed is not None:
+                    return
+                try:
+                    if (len(selected_devices()) == 1
+                            and bytes(self.camera.cameraDevice().id()) == backend.selection):
+                        return
+                except Exception:
+                    pass
+                self.failed = CaptureError('capture_device_unavailable')
+                loop.quit()
+
+            @Slot()
             def poll(self):
                 if cancelled.is_set():
                     loop.quit()
@@ -167,7 +190,7 @@ class _WebcamBackend:
                         return
                     frame, captured = latest
                     image_dimensions(frame.width(), frame.height())
-                    image = frame.toImage()
+                    image = camera_image(frame)
                     if image.isNull():
                         raise CaptureError('capture_invalid_image')
                     if not cancelled.is_set():
@@ -179,7 +202,7 @@ class _WebcamBackend:
                     loop.quit()
 
         owner = Owner()
-        if not cancelled.is_set():
+        if not cancelled.is_set() and owner.failed is None:
             loop.exec()
         if owner.failed is not None:
             raise owner.failed
@@ -191,7 +214,8 @@ class _WebcamBackend:
         owner = self.owner
         if owner is None:
             return True
-        objects = [value for value in (owner.timer, owner.camera, owner.session, owner.sink, owner)
+        objects = [value for value in (owner.timer, owner.camera, owner.session, owner.sink,
+                                       owner.inventory, owner)
                    if value is not None]
         if not shiboken6.isValid(owner):
             if all(not shiboken6.isValid(value) for value in objects):
@@ -250,6 +274,7 @@ class NativeCaptureWorker:
     """
 
     def __init__(self, source, session_id, generation, selection, *, interval_ms=1000,
+                 jpeg_width=MAX_JPEG_WIDTH, jpeg_quality=DEFAULT_JPEG_QUALITY,
                  backend_factory=None, clock=lambda: time.monotonic() * 1000):
         if (type(source) is not str or source not in ('screen', 'webcam')
                 or not valid_identity(session_id) or not valid_counter(generation)
@@ -257,6 +282,7 @@ class NativeCaptureWorker:
                 or not 100 <= interval_ms <= 30000 or not callable(clock)
                 or backend_factory is not None and not callable(backend_factory)):
             raise ValueError('Explicit bounded capture identity and interval are required')
+        validate_jpeg_options(jpeg_width, jpeg_quality)
         self.selection = _selection(source, selection)
         self.source, self.session_id, self.generation = source, session_id, generation
         self.cancelled = threading.Event()
@@ -268,7 +294,8 @@ class NativeCaptureWorker:
         self._sequence = 0
         self._last_captured = None
         self.thread = threading.Thread(target=self._run,
-            args=(backend_factory or _backend, interval_ms, clock), name='amika-vision-capture', daemon=False)
+            args=(backend_factory or _backend, interval_ms, clock, jpeg_width, jpeg_quality),
+            name='amika-vision-capture', daemon=False)
         self.thread.start()
 
     @property
@@ -301,7 +328,7 @@ class NativeCaptureWorker:
         self.thread.join(timeout)
         return self.stopped
 
-    def _run(self, factory, interval_ms, clock):
+    def _run(self, factory, interval_ms, clock, jpeg_width, jpeg_quality):
         outcome = (False, 'capture_cancelled')
 
         def publish(raw, captured):
@@ -313,7 +340,7 @@ class NativeCaptureWorker:
                     or self._last_captured is not None and captured < self._last_captured):
                 raise CaptureError('capture_clock_invalid')
             try:
-                image, signature = encode_image(raw, self.source)
+                image, signature = encode_image(raw, self.source, max_width=jpeg_width, quality=jpeg_quality)
                 self._sequence += 1
                 frame = CaptureFrame(self.source, self.session_id, self.generation,
                                      self._sequence, captured, image, signature)
@@ -332,6 +359,8 @@ class NativeCaptureWorker:
                     outcome = (False, 'capture_cancelled') if self.cancelled.is_set() else (True, 'capture_complete')
         except CaptureError as error:
             outcome = (False, error.code)
+            with self._lock:
+                self._frame = None
         except Exception:
             outcome = (False, 'capture_failed')
         finally:

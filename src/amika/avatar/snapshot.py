@@ -547,7 +547,7 @@ def _manifest(lease):
 
 
 @contextmanager
-def pin_snapshot(lease):
+def pin_snapshot(lease, *, writable_ancestors=False):
     """Renderer-child admission; keep Windows read/ancestry pins through SDK disposal."""
     _admit_lease(lease)
     entries = _manifest(lease)
@@ -576,7 +576,9 @@ def pin_snapshot(lease):
                      or lease.descriptor.physics_path != directory / physics_name))):
         raise ModelValidationError("Invalid private physics descriptor.")
     with ExitStack() as pins:
-        pins.enter_context(_pin_cache(lease._cache_root))
+        # The app data directory can be an ancestor. Keep its identity pinned
+        # while permitting atomic writes to sibling settings and progress files.
+        pins.enter_context(_pin_cache(lease._cache_root, writable_ancestors=writable_ancestors))
         pins.enter_context(_pin_directory(directory))
         manifest = pins.enter_context(_read_pin(directory / MANIFEST_NAME, snapshot_file=True))
         size, digest = _hash_stream(manifest, limit=MAX_JSON_BYTES)

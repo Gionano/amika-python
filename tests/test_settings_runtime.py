@@ -13,6 +13,7 @@ from amika.core.paths import AppPaths
 from amika.providers.errors import ProviderCleanupError, ProviderError
 from amika.settings.runtime import SettingsRuntime, SettingsRuntimeError
 from amika.settings.schema import SettingsError, empty_settings
+from amika.vision.camera_inventory import camera_fingerprint
 
 
 class Progress:
@@ -133,6 +134,28 @@ def test_constructor_is_inert_and_real_worker_storage_stays_off_caller(tmp_path)
     assert result['progress']['completedSteps'] == ['language']
     assert all(identity != caller for identity in service.threads + progress.threads)
     assert owner.ready and owner.shutdown(3) and not owner._worker._thread.is_alive()
+
+
+def test_camera_discovery_is_explicit_and_returns_no_raw_device_id(tmp_path, monkeypatch):
+    caller = get_ident()
+    threads = []
+
+    def discover():
+        threads.append(get_ident())
+        return (('Fixture camera', b'raw-camera-fixture'),)
+
+    monkeypatch.setattr('amika.vision.camera_inventory._native_inventory', discover)
+    owner, service, progress = runtime(tmp_path)
+    try:
+        owner.submit('load').result(2)
+        assert not threads
+        value = owner.submit('discover_cameras').result(2)
+        assert value == (('Fixture camera', camera_fingerprint(b'raw-camera-fixture')),)
+        assert len(threads) == 1 and threads[0] != caller
+        assert service.document == empty_settings() and not service.saved
+        assert not progress.state['completedSteps']
+    finally:
+        assert owner.shutdown(3)
 
 
 def test_cancelled_admitted_save_finishes_once_and_refuses_replacement_until_reconciled(tmp_path):

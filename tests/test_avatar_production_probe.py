@@ -653,7 +653,7 @@ def test_source_wrapper_requires_new_report_before_starting_qt(tmp_path, monkeyp
     calls = []
     monkeypatch.setattr(script, "ensure_process_lifetime", lambda: calls.append("lifetime"))
     with pytest.raises(SystemExit) as caught:
-        script.main(["--model", "model.model3.json", "--dll", "Core.dll",
+        script.main(["--model", "Witch.model3.json", "--dll", "Core.dll",
             "--sha256", "a" * 64, "--shaders", "shaders",
             "--data-dir", str(tmp_path / ".local" / "data"), "--report", str(output)])
     assert caught.value.code == 2 and calls == []
@@ -673,7 +673,7 @@ def test_source_wrapper_publishes_scoped_report_and_uses_valid_for_exit(tmp_path
 
     monkeypatch.setattr(script, "run_production_probe", run)
     output = tmp_path / ".local" / "new.json"
-    assert script.main(["--model", "model.model3.json", "--dll", "Core.dll",
+    assert script.main(["--model", "Witch.model3.json", "--dll", "Core.dll",
         "--sha256", "a" * 64, "--shaders", "shaders",
         "--data-dir", str(tmp_path / ".local" / "data"), "--report", str(output)]) == 1
     assert json.loads(output.read_text(encoding="utf-8"))["valid"] is False
