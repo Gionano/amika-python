@@ -1,0 +1,160 @@
+"""Native companion stage. The owning chat supplies frames from its live avatar."""
+
+from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
+from threading import Event
+
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtWidgets import QFileDialog, QSizePolicy, QWidget
+
+from . import scene_background
+
+
+class CompanionScene(QWidget):
+    background_changed = Signal()
+    background_error = Signal(str)
+
+    def __init__(self, paths, parent=None, *, language='en'):
+        super().__init__(parent)
+        self.setObjectName('companionScene')
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self._background = None
+        self._avatar = QImage()
+        self.painted_frame_observer = None
+        self._dialog = None
+        self.set_language(language)
+        self._directory = paths.root / 'scene'
+        self._cancelled = Event()
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='amika-scene')
+        self._restore = self._executor.submit(scene_background.load_background, self._directory)
+        self._import = None
+        self._timer = QTimer(self)
+        self._timer.setInterval(30)
+        self._timer.timeout.connect(self._collect)
+        self._timer.start()
+
+    def set_language(self, language):
+        self._english = language != 'id'
+        self.setAccessibleName('Witch scene' if self._english else 'Pemandangan Witch')
+
+    @property
+    def has_background(self):
+        return self._background is not None
+
+    def choose_background(self):
+        if self._cancelled.is_set() or self._import is not None:
+            return
+        if self._dialog is not None:
+            self._dialog.raise_()
+            return
+        title = 'Choose scene background' if self._english else 'Pilih latar pemandangan'
+        dialog = QFileDialog(self, title)
+        dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
+        dialog.setNameFilter('JPEG (*.jpg *.jpeg *.jfif)')
+        dialog.setOption(QFileDialog.Option.DontResolveSymlinks)
+        dialog.fileSelected.connect(self.import_background)
+        dialog.finished.connect(self._picker_finished)
+        self._dialog = dialog
+        dialog.open()
+
+    def _picker_finished(self):
+        dialog, self._dialog = self._dialog, None
+        if dialog is not None:
+            dialog.deleteLater()
+
+    def import_background(self, selection):
+        """Queue the file explicitly selected in the picker."""
+        if not selection or self._cancelled.is_set() or self._import is not None:
+            return False
+        self._import = self._executor.submit(
+            scene_background.import_background, self._directory, selection, self._cancelled)
+        self._timer.start()
+        return True
+
+    def _collect(self):
+        for task in ('_restore', '_import'):
+            if self._cancelled.is_set():
+                return
+            future = getattr(self, task)
+            if future is None or not future.done():
+                continue
+            setattr(self, task, None)
+            try:
+                image = future.result()
+            except CancelledError:
+                continue
+            except (OSError, ValueError, TypeError, RuntimeError, MemoryError):
+                self.background_error.emit(
+                    'Could not load the background. Choose a local JPEG and try again.'
+                    if self._english else 'Latar gagal dimuat. Pilih JPEG lokal lalu coba lagi.')
+            else:
+                if image is None:
+                    continue
+                self._background = image
+                self.update()
+                self.background_changed.emit()
+        if self._restore is None and self._import is None:
+            self._timer.stop()
+
+    def set_avatar_frame(self, image):
+        """The renderer supplies owned, implicitly shared pixels on the GUI thread."""
+        if self._cancelled.is_set():
+            return
+        previous = self._avatar_bounds()
+        self._avatar = QImage(image) if image is not None else QImage()
+        # The isolated worker already coalesces frames. Present its latest frame
+        # on arrival instead of deferring it to a second, independent paint tick.
+        self.repaint(previous.united(self._avatar_bounds()).toAlignedRect())
+
+    def _avatar_bounds(self):
+        if self._avatar.isNull():
+            return QRectF()
+        area = QRectF(self.rect())
+        frame = QRectF(self._avatar.rect())
+        # The reference's desktop camera zooms to a half-body shot using
+        # 1.45 scale and a -0.50 vertical offset in normalized units.
+        scale = min(area.width() / frame.width(), 1.45 * area.height() / frame.height())
+        target = QRectF(0, 0, frame.width() * scale, frame.height() * scale)
+        target.moveCenter(area.center())
+        if target.height() > area.height():
+            target.moveTop(area.height() * .025)
+        return target
+
+    def paintEvent(self, event):
+        area = QRectF(self.rect())
+        if area.isEmpty():
+            return
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            if self._background is None:
+                painter.fillRect(area, QColor('#1a1a2e'))
+            else:
+                source = QRectF(self._background.rect())
+                scale = max(area.width() / source.width(), area.height() / source.height())
+                crop = QRectF(0, 0, area.width() / scale, area.height() / scale)
+                crop.moveCenter(source.center())
+                painter.drawImage(area, self._background, crop)
+            if not self._avatar.isNull():
+                painter.drawImage(self._avatar_bounds(), self._avatar, QRectF(self._avatar.rect()))
+        if self.painted_frame_observer is not None and self.isVisible() and not self._avatar.isNull():
+            self.painted_frame_observer(self._avatar)
+
+    def begin_close(self):
+        if not self._cancelled.is_set():
+            self._cancelled.set()
+            self._timer.stop()
+            if self._dialog is not None:
+                self._dialog.reject()
+            self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def shutdown(self, timeout=3.0):
+        """Drain owned background I/O within the caller's remaining shutdown budget."""
+        self.begin_close()
+        tasks = tuple(task for task in (self._restore, self._import) if task and not task.done())
+        if tasks and wait(tasks, timeout=max(0, timeout)).not_done:
+            return False
+        self._executor.shutdown(wait=True)
+        self._restore = self._import = None
+        return True
