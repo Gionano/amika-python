@@ -12,9 +12,12 @@ from amika.avatar.native_animation import AnimationController
 from amika.avatar.native_expression import parse_expression
 from amika.avatar.native_framing import NativeFraming
 from amika.avatar.native_motion import ParameterRange
+from amika.avatar.native_physics import parse_physics
+from amika.avatar.playback_events import PlaybackEventMirror, playback_event
 from amika.avatar.playback_motion import PlaybackMotionBridge
 from amika.avatar.speech_motion import baseline_pose
 from test_avatar_authored_animation import Core, bank_fixture, cue
+from test_avatar_native_physics import document as physics_document
 
 
 def rest_frame():
@@ -81,6 +84,82 @@ def test_held_consumed_voice_freezes_unsettled_speech_and_bank_but_not_gui_body(
         scale_y / aspect, 0, 0, 0, 0, scale_y, 0, 0, 0, 0, 1, 0,
         -scale_y / aspect, -scale_y * 1.006, 0, 1))
     assert projection == expected
+
+
+def test_streamed_speech_drives_core_torso_through_physics_and_releases_on_mute():
+    body = "ParamBodyAngleX"
+
+    def replay(level):
+        core = Core()
+        definition = physics_document(weight=35)
+        setting = definition["PhysicsSettings"][0]
+        setting["Input"][0]["Source"]["Id"] = "ParamAngleX"
+        setting["Output"][0]["Destination"]["Id"] = body
+        physics = parse_physics(definition, core.parameter_catalogue)
+        authored = AuthoredAnimation(core.parameter_catalogue, seed=29,
+            physics_body_ids=(body,), physics_output_ids=(body,))
+        controller = AnimationController(core, authored=authored, physics=physics)
+        mirror = PlaybackEventMirror(authored.speech)
+        clock = PlaybackClock()
+        token = clock.begin("turn", "speech", "stream", sample_rate=1000,
+            voice_frames=120, pause_before_ms=50, progressive=True)
+        sequence, wall = 0, 0.
+
+        def send(operation, **fields):
+            nonlocal sequence
+            sequence += 1
+            event = playback_event(operation, clock, token, model_session=1,
+                sequence=sequence, progressive=True, **fields)
+            assert mirror.handle(event, wall_time=wall)
+
+        def render():
+            nonlocal wall
+            wall += .02
+            sample = mirror.sample(wall_time=wall)
+            return controller.evaluate(wall, .02, speech_time=sample.time,
+                mouth_level=sample.mouth_level, speaking=sample.speaking)
+
+        send("begin", cue={"emotion": "senang"})
+        clock.advance(token, 20)
+        send("position", mouth_level=0.)
+        assert not render().authored_pose.speech["active"]
+
+        frames = []
+        for consumed in range(20, 2401, 20):
+            if consumed > clock.voice_frames:
+                assert clock.grow(token, clock.voice_frames + 120)
+            clock.advance(token, clock.before_frames + consumed)
+            send("position", mouth_level=level)
+            frames.append(render())
+
+        held = frames[-1]
+        for _ in range(5):
+            current = render()
+            assert current.speech_time == held.speech_time
+            assert current.authored_pose.speech == held.authored_pose.speech
+
+        assert clock.grow(token, 2520)
+        clock.advance(token, clock.before_frames + 2440)
+        send("position", mouth_level=level)
+        assert render().speech_time > held.speech_time
+        send("finish", result=clock.invalidate("mute", muted=True))
+        released = render()
+        assert not released.authored_pose.speech["active"]
+        assert mirror.identity is None
+        for _ in range(60):
+            released = render()
+        assert controller.physics.step_count > 0
+        assert released.parameters["ParamMouthOpenY"] < .001
+        return frames, released.parameters[body]
+
+    voiced, voiced_rest = replay(.8)
+    quiet, quiet_rest = replay(0.)
+    assert max(frame.parameters["ParamMouthOpenY"] for frame in voiced) > .5
+    assert any(frame.authored_pose.speech["gesture"] for frame in voiced)
+    assert all(frame.authored_pose.speech["gesture"] is None for frame in quiet)
+    assert max(abs(talking.parameters[body] - silent.parameters[body])
+        for talking, silent in zip(voiced, quiet, strict=True)) > 1
+    assert voiced_rest == pytest.approx(quiet_rest, abs=.1)
 
 
 def test_expression_and_bank_head_enter_physics_on_opposite_sides_of_torso_follow():
