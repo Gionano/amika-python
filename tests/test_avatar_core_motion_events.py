@@ -110,8 +110,6 @@ def test_memory_exhaustion_fences_unpublished_events_and_allows_owned_cleanup(
     value = motion_window.window
     controller = value._animation.controller
     driver = value._driver
-    # Cleanup's wall clock must follow the fixture's advanced playback clock.
-    monkeypatch.setattr(implementation.time, "monotonic", lambda: driver._origin + 1.)
     value.start_motion("Diagnostic")
     def fail(*args, **kwargs):
         raise MemoryError("fixture allocation failure")
