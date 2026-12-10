@@ -44,9 +44,14 @@ class Proxy(QObject):
     failed = Signal(str)
     closed = Signal()
     lease_released = Signal(object)
+    scene_frame_changed = Signal()
+    presentation_target_changed = Signal(str)
 
-    def __init__(self, lease, *, prototype_motion=False):
+    def __init__(self, lease, *, prototype_motion=False, model_session=1):
         super().__init__()
+        self.model_session = model_session
+        self.presentation_target = "desktop"
+        self.presentation_pending = False
         self.lease = lease
         self.visible = False
         self.shown = False
@@ -65,7 +70,8 @@ class Proxy(QObject):
     def show(self):
         self.shown = True
 
-    def activate(self, geometry=None):
+    def activate(self, geometry=None, *, target="desktop"):
+        self.presentation_target = target
         self.activation_requests.append(geometry)
         return self.activate_allowed
 
