@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import pytest
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from amika.ui import avatar_loader, avatar_proxy
@@ -49,6 +50,8 @@ class Proxy(QObject):
     closed = Signal()
     lease_released = Signal(object)
     placement_changed = Signal(object)
+    scene_frame_changed = Signal()
+    presentation_target_changed = Signal(str)
 
     def __init__(self, lease, **unused):
         super().__init__()
@@ -61,6 +64,11 @@ class Proxy(QObject):
         self.deleted = False
         self.visible = False
         self.activation_requests = []
+        self.presentation_target = "desktop"
+        self.presentation_pending = False
+        self.surface_requests = []
+        self.image = QImage(1, 1, QImage.Format.Format_RGBA8888)
+        self.image.fill(0)
         self.geometry = [-720, 144, 420, 620]
 
     def report(self):
@@ -69,11 +77,25 @@ class Proxy(QObject):
     def show(self):
         pass
 
-    def activate(self, geometry=None):
+    def activate(self, geometry=None, *, target="desktop"):
         self.activation_requests.append(geometry)
+        self.presentation_target = target
         if geometry is not None:
             self.geometry = geometry.copy()
         return True
+
+    def set_presentation_target(self, target, geometry):
+        self.surface_requests.append((target, geometry))
+        self.presentation_pending = True
+        return True
+
+    def finish_switch(self):
+        self.presentation_target = self.surface_requests[-1][0]
+        self.presentation_pending = False
+        self.presentation_target_changed.emit(self.presentation_target)
+
+    def scene_image(self):
+        return QImage(self.image)
 
     def acknowledge(self):
         self.visible = True
@@ -173,6 +195,59 @@ def test_saved_placement_gates_first_activation_and_ignores_retired_drags(fixtur
     finally:
         assert session.shutdown()
     assert read_placement(path) == (primary, {primary: [280, 120, 420, 620], missing: [15, 40, 420, 620]})
+
+
+def test_scene_switch_uses_one_owner_and_keeps_desktop_bounds_through_suspend(fixture):
+    session, candidates, failures, readiness, *_ = fixture
+    desktop, generation, _ = active(fixture)
+    bounds = desktop.geometry.copy()
+    observed = []
+    session.presentation_target_changed.connect(observed.append)
+    assert session.set_presentation_target("scene") and not session.set_presentation_target("desktop")
+    desktop.finish_switch()
+    assert session.presentation_target == "scene" and not session.scene_image().isNull()
+    desktop.geometry = [0, 0, 690, 1024]  # Private stage viewport, independent of desktop placement.
+    assert session.set_presentation_target("desktop") and desktop.surface_requests[-1] == ("desktop", bounds)
+    desktop.finish_switch()
+    assert session.scene_image().isNull() and session.window is desktop and len(candidates) == 1
+    desktop.geometry = bounds
+    assert session.set_presentation_target("scene")
+    desktop.finish_switch()
+    desktop.geometry = [0, 0, 690, 1024]
+    assert session.suspend() and session.scene_image().isNull()
+    desktop.stop()
+    assert session.resume()
+    replacement, _ = complete_restart(fixture)
+    assert replacement is not desktop and session.window is replacement
+    assert replacement.presentation_target == "scene" and replacement.activation_requests == [bounds]
+    assert readiness == [generation, session.generation] and not failures
+    assert observed == ["scene", "desktop", "scene"]
+
+
+def test_scene_model_replacement_fences_delayed_pixels_and_signals_from_retired_owner(fixture):
+    session, candidates, failures, readiness, *_ = fixture
+    original = session.load("first", presentation_target="scene")
+    first, _ = prepared(session, candidates)
+    first.ready.emit()
+    assert session.scene_image().isNull()
+    first.acknowledge()
+    frames = []
+    session.scene_frame_changed.connect(lambda: frames.append(session.scene_image().cacheKey()))
+    newer = session.load("second")
+    second, _ = prepared(session, candidates)
+    second.ready.emit()
+    second.scene_frame_changed.emit()
+    assert not frames and session.window is first
+    first.scene_frame_changed.emit()
+    second.acknowledge()
+    first.scene_frame_changed.emit()
+    first.presentation_target_changed.emit("desktop")
+    assert session.window is second and session.presentation_target == "scene"
+    assert frames == [first.image.cacheKey(), second.image.cacheKey()]
+    assert readiness == [original, newer] and not failures
+    assert session.suspend()
+    second.scene_frame_changed.emit()
+    assert frames[-1] == 0 and len(frames) == 3
 
 
 def complete_restart(fixture):
