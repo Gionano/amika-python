@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
 from amika.audio.clock import PlaybackClock, PlaybackIdentity, PlaybackResult
+from amika.audio.progressive_pcm import ProgressivePcmFeed
 from amika.audio.wasapi import RenderSnapshot
 from amika.audio.wasapi_player import WasapiPcmPlayer
 from amika.audio.wasapi_worker import PlaybackOutcome
@@ -115,6 +116,58 @@ def test_native_sink_progress_and_final_result_form_ordered_renderer_events(cont
     assert proxy.packets[-1]["played"] is True and not proxy.packets[-1]["clock"]["owned"]
     assert relay.identity is None and worker.stopped
     assert player.clock.acknowledge(token) is None
+
+
+def test_progressive_mouth_tracks_consumed_audio_and_silent_pauses(context):
+    player, proxy, relay = context
+    clock = player.clock
+    feed = ProgressivePcmFeed(sample_rate=16000)
+    feed.append(bytes(640))  # The first 320 voice frames are silent.
+    token = clock.begin('t', 's', 'part', sample_rate=16000, voice_frames=320,
+                        pause_before_ms=20, pause_after_ms=20, progressive=True)
+    assert relay.begin(token, {'emotion': 'senang'}, feed=feed)
+    assert proxy.packets[-1]['version'] == 2 and 'mouth_level' not in proxy.packets[-1]
+
+    feed.append(b'\x00\x60' * 320)
+    assert clock.grow(token, feed.voice_frames)
+    for processed, level in [(320, 0.), (640, 0.), (960, 1.)]:
+        assert clock.advance(token, processed)
+        player.position_changed.emit(token, clock.voice_position_seconds)
+        assert proxy.packets[-1]['operation'] == 'position'
+        assert proxy.packets[-1]['mouth_level'] == level
+
+    feed.seal()
+    assert clock.generation_ended(token)
+    player.position_changed.emit(token, clock.voice_position_seconds)
+    assert proxy.packets[-1]['mouth_level'] == 0.
+    assert clock.advance(token, clock.total_frames, drained=True)
+    player.position_changed.emit(token, clock.voice_position_seconds)
+    assert proxy.packets[-1]['mouth_level'] == 0.
+    player.finished.emit(clock.acknowledge(token))
+    assert proxy.packets[-1]['operation'] == 'finish' and proxy.packets[-1]['played']
+    assert 'mouth_level' not in proxy.packets[-1] and relay.identity is None
+
+
+def test_replacing_avatar_detaches_progressive_feed_from_late_device_signals(context):
+    player, old_proxy, relay = context
+    feed = ProgressivePcmFeed(sample_rate=16000)
+    feed.append(b'\xff\x3f' * 320)
+    token = player.clock.begin('t', 's', 'part', sample_rate=16000,
+                               voice_frames=feed.voice_frames, progressive=True)
+    assert relay.begin(token, {'emotion': 'netral'}, feed=feed)
+    replacement = Proxy()
+    assert relay.attach_avatar(replacement, model_session=2)
+    assert old_proxy.packets[-1]['operation'] == 'cancel' and old_proxy.packets[-1]['version'] == 2
+    assert 'mouth_level' not in old_proxy.packets[-1]
+    player.position_changed.emit(token, 0.)
+    player.cancel('typing')
+    assert not replacement.packets and len(old_proxy.packets) == 2
+
+    finite = play(player)
+    assert relay.begin(finite, cue())
+    player.worker.consumed(4800)
+    player._poll()
+    assert replacement.packets[-1]['version'] == 1 and 'mouth_level' not in replacement.packets[-1]
 
 
 def test_real_relay_packets_drive_child_pending_voice_pause_and_completion(context):
