@@ -69,6 +69,7 @@ class SettingsLoader:
 
 
 class SettingsDialog(QDialog):
+    privacy_saved = Signal(object)
     saved = Signal(object)
 
     def __init__(self, paths, parent=None, language='en'):
@@ -209,6 +210,84 @@ def test_same_saved_snapshot_applies_to_a_new_chat_with_a_shared_policy(chats):
     assert first._settings_document == second._settings_document == selected
     assert second.voice_checkbox.isChecked() and second.vision.enabled
     assert not chats.registry_calls
+
+
+def test_monitor_defaults_keep_active_turn_and_capture_and_update_all_peers(chats, app):
+    policy = ProactiveConversation()
+    original = document(1, visionEnabled=True, screenCaptureAllowed=True)
+    provider = GatedProvider()
+    chats.gates.append(provider.release)
+    first = chats.make(lambda: Registry(provider), settings_document=original, conversation_policy=policy)
+    second = chats.make(settings_document=original, conversation_policy=policy)
+    revisions = [peer._settings_revision for peer in chats.windows]
+    monitor = second.vision.open()
+    session = monitor.session
+    assert session.set_source('screen', True, (0, 0, 64, 48))
+    session.tick()
+    capture = chats.captures[0]
+    selection = session.selection_snapshot()
+    first.input.setPlainText('hello')
+    assert first.send()
+    until(provider.entered.is_set, chats.windows, app)
+    turn = first._active
+
+    selected = {**original, 'version': 2,
+                'vision': {'screenRegion': [4, 8, 120, 64], 'cameraFingerprint': 'f' * 64}}
+    assert second.apply_vision_defaults(selected)
+    for peer, revision in zip(chats.windows, revisions):
+        assert peer._settings_document == selected and peer._settings_revision == revision + 1
+        assert not peer._settings_waiting
+    assert policy._settings_document == policy._settings_target_document == selected
+    assert first._active is turn and not turn.mailbox.is_set()
+    assert monitor.isVisible() and not monitor.closed
+    assert session.slots['screen']['capture'] is capture and not capture.cancelled
+    assert session.selection_snapshot() == selection and session.slots['screen']['selection'] == (0, 0, 64, 48)
+    assert session.default_screen_region == (4, 8, 120, 64) and session.preferred_camera_fingerprint == 'f' * 64
+    assert not session.set_source('webcam', True, b'fixture')
+
+    assert not second.apply_vision_defaults(original)
+    assert not first.apply_vision_defaults({**selected, 'vision': {'screenRegion': [5, 8, 120, 64]}})
+    assert second.apply_vision_defaults(selected)
+    assert policy._settings_document == selected and first._settings_revision == revisions[0] + 1
+
+
+@pytest.mark.parametrize('change', ('permission', 'sampling', 'skipped_version'))
+def test_monitor_save_with_other_changes_uses_full_settings_retirement(chats, change):
+    original = document(1, visionEnabled=True, screenCaptureAllowed=True)
+    window = chats.make(settings_document=original)
+    monitor = window.vision.open()
+    selected = {**original, 'version': 2, 'vision': {'screenRegion': [8, 3, 96, 54]}}
+    if change == 'permission':
+        selected['preferences'] = {'visionEnabled': True, 'screenCaptureAllowed': False}
+    elif change == 'sampling':
+        selected['vision']['minInferenceIntervalMs'] = 4000
+    else:
+        selected['version'] = 3
+
+    assert window.apply_vision_defaults(selected)
+    assert monitor.closed and not monitor.session.presence.active
+    assert window._settings_document == selected
+    if change == 'permission':
+        assert not monitor.session.set_source('screen', True, (0, 0, 64, 48))
+
+
+def test_monitor_save_waits_for_an_existing_settings_retirement(chats, app):
+    original = document(1, visionEnabled=True, screenCaptureAllowed=True)
+    window = chats.make(settings_document=original)
+    session = window.vision.open().session
+    assert session.set_source('screen', True, (0, 0, 64, 48))
+    session.tick()
+    capture = chats.captures[0]
+    revoked = document(2)
+    assert window.apply_settings(revoked) and capture.cancelled
+    selected = {**revoked, 'version': 3, 'vision': {'screenRegion': [2, 3, 96, 54]}}
+    assert window.apply_vision_defaults(selected)
+    assert session._native_settings_pending and window._settings_pending['document'] == selected
+    assert window._settings_document == original and not window.apply_vision_defaults(revoked)
+    capture.stop()
+    until(lambda: not window._settings_waiting, chats.windows, app)
+    assert window._settings_document == selected and session.default_screen_region == (2, 3, 96, 54)
+    assert window.vision.open() is None
 
 
 def test_latest_snapshot_waits_for_provider_cleanup_and_restores_controls(chats, app):
@@ -423,6 +502,48 @@ def test_shared_privacy_revocation_cancels_capture_inspection_and_inventory(chat
     assert right.permitted('screen') and not right.permitted('webcam')
     assert all(slot['selection'] is None for slot in session.slots.values())
     assert len(chats.captures) == 2  # Restoring permission does not start a device.
+
+
+@pytest.mark.parametrize('revoked,preference', [('webcam', 'cameraCaptureAllowed'), ('screen', 'screenCaptureAllowed')])
+def test_privacy_form_save_preserves_the_other_live_worker_in_both_chats(chats, revoked, preference):
+    policy = ProactiveConversation()
+    selected = document(1, visionEnabled=True, screenCaptureAllowed=True, cameraCaptureAllowed=True)
+    first = chats.make(settings_document=selected, conversation_policy=policy, settings_window_factory=SettingsDialog)
+    second = chats.make(settings_document=selected, conversation_policy=policy)
+    monitor, second_monitor = first.vision.open(), second.vision.open()
+    session = monitor.session
+    for name, selection in (('screen', (0, 0, 64, 48)), ('webcam', b'camera')):
+        assert session.set_source(name, True, selection)
+    session.tick()
+    workers = {name: slot['capture'] for name, slot in session.slots.items()}
+    for owner in workers.values():
+        owner.emit()
+    session.tick()
+    assert all(session.source_is_live(name) for name in workers)
+    monitor.close()
+    settings = first.open_settings()
+    update = {**selected, 'version': 2, 'preferences': {**selected['preferences'], preference: False}}
+    settings.privacy_saved.emit(update)
+    settings.saved.emit(update)
+    other = 'screen' if revoked == 'webcam' else 'webcam'
+    assert workers[revoked].cancelled and not session.source_is_live(revoked)
+    assert session.slots[other]['capture'] is workers[other] and not workers[other].cancelled
+    assert session.source_is_live(other) and not second_monitor.closed and second_monitor.permitted(other)
+    assert not second_monitor.permitted(revoked)
+    assert all(peer._settings_document == update and not peer._settings_waiting for peer in chats.windows)
+
+
+def test_privacy_save_with_skipped_version_or_other_changes_retires_all_sources(chats):
+    original = document(1, visionEnabled=True, screenCaptureAllowed=True, cameraCaptureAllowed=True)
+    for selected in (document(3, visionEnabled=True, screenCaptureAllowed=True),
+                     document(2, visionEnabled=True, screenCaptureAllowed=True, voiceEnabled=True)):
+        window = chats.make(settings_document=original)
+        monitor = window.vision.open()
+        assert monitor.session.set_source('screen', True, (0, 0, 64, 48))
+        monitor.session.tick()
+        screen = chats.captures[-1]
+        assert window.apply_capture_permissions(selected)
+        assert screen.cancelled and monitor.closed
 
 
 def test_privacy_revocation_erases_completed_temporary_inspection(chats, app):
@@ -848,6 +969,7 @@ def test_reentrant_session_tick_cannot_start_an_existing_source_or_queued_frame(
     session = second.vision.open().session
     provider_calls = []
     session.registry_factory = lambda: provider_calls.append(True) or VisionRegistry()
+    assert session.set_continuous_vision(True)
     assert session.set_source('screen', True, (0, 0, 64, 48))
     if queued_frame:
         session.tick()
