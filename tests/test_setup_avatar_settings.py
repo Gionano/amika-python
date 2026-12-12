@@ -131,6 +131,44 @@ def create_setup(tmp_path, qt_app):
     qt_app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+@pytest.mark.parametrize('target', ['warning', 'page_title'])
+def test_setup_text_contrast_with_dark_system_palette(create_setup, qt_app, target):
+    from PySide6.QtGui import QColor, QPalette
+    from PySide6.QtWidgets import QLabel, QMessageBox
+
+    def luminance(color):
+        rgb = (color.redF(), color.greenF(), color.blueF())
+        linear = (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb)
+        return sum(v * weight for v, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+    original = qt_app.palette()
+    dark = QPalette(original)
+    for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base):
+        dark.setColor(role, QColor('#2d2d2d'))
+    dark.setColor(QPalette.ColorRole.WindowText, QColor('white'))
+    qt_app.setPalette(dark)
+    try:
+        window = create_setup()
+        if target == 'warning':
+            surface = QMessageBox(window._avatar_page)
+            surface.setIcon(QMessageBox.Icon.Warning)
+            surface.setText('Choose an accessible local model and its assets.')
+            text = surface.text()
+        else:
+            surface = window
+            surface.show()
+            text = window.currentPage().title()
+        image = surface.grab().toImage().scaled(surface.size())
+        label = next(child for child in surface.findChildren(QLabel)
+                     if child.text() == text and child.isVisibleTo(surface))
+        background = image.pixelColor(label.mapTo(surface, label.rect().topRight()))
+        foreground = label.palette().color(label.foregroundRole())
+        low, high = sorted((luminance(foreground), luminance(background)))
+        assert (high + 0.05) / (low + 0.05) >= 4.5, (foreground.name(), background.name())
+    finally:
+        qt_app.setPalette(original)
+
+
 def test_initial_avatar_read_waits_for_provider_settings_and_reads_one_pair(tmp_path, qt_app):
     window = SetupWindow(AppPaths(tmp_path), runtime_factory=ManualSettingsRuntime,
                          avatar_runtime_factory=ManualAvatarRuntime)
@@ -160,6 +198,23 @@ def test_save_submits_single_paired_compare_and_swap(create_setup):
     assert operation == 'save' and payload == dict(model_path=path, renderer={'backend': 'legacy'}, expected='a' * 64)
     assert [op for op, _, _ in window.avatar_settings_runtime.calls] == ['load', 'save']
     assert window.avatar_session is None and window.playback_player.worker is None
+
+
+def test_setup_software_renderer_round_trip_through_avatar_save(create_setup):
+    window = create_setup()
+    path = str(window.paths.root / 'Witch.model3.json')
+    software = {'backend': 'legacy', 'graphics': 'software'}
+    window.avatar_path.setText(path)
+    window.renderer_choice.setCurrentIndex(window.renderer_choice.findData('software'))
+    assert not window.core_dll.isEnabled()
+    assert window._save_avatar() is False
+    operation, payload, _ = window.avatar_settings_runtime.calls[-1]
+    assert operation == 'save' and payload['renderer'] == software
+    saved = avatar_snapshot(window.paths.root, avatar=path, renderer=software, revision='b' * 64)
+    window.avatar_settings_runtime.complete(saved)
+    reopened = create_setup(pair=saved)
+    assert reopened.renderer_choice.currentData() == 'software'
+    assert reopened._renderer_draft() == software
 
 
 def test_editor_notice_rereads_current_pair_and_preserves_dirty_compare_token(create_setup):
@@ -233,16 +288,19 @@ def test_retained_import_cleanup_can_recover_while_busy(create_setup):
     assert not runtime.busy
 
 
-def test_discovery_requires_explicit_candidate_selection_and_import_does_not_save(create_setup):
+@pytest.mark.parametrize(('kind', 'name'), [('folder', 'selected'), ('zip', 'selected.zip')])
+def test_discovery_requires_explicit_candidate_selection_and_import_does_not_save(create_setup, kind, name):
     window = create_setup()
-    source = str(window.paths.root / 'selected.zip')
-    window._discover_avatar_source(source)
-    window.avatar_settings_runtime.complete(dict(source=source, kind='zip', candidates=['one/a.model3.json', 'two/b.model3.json']))
+    source = window.paths.root / name
+    window._discover_avatar_source(source.as_posix())
+    window.avatar_settings_runtime.complete(dict(source=str(source), kind=kind,
+        candidates=['one/a.model3.json', 'two/b.model3.json']))
+    assert window.avatar_candidates.count() == 3
     assert window.avatar_candidates.currentData() is None and not window._import_avatar_candidate()
     window.avatar_candidates.setCurrentIndex(2)
     assert window._import_avatar_candidate()
     operation, payload, _ = window.avatar_settings_runtime.calls[-1]
-    assert operation == 'import' and payload == dict(source=source, candidate='two/b.model3.json')
+    assert operation == 'import' and payload == dict(source=source.as_posix(), candidate='two/b.model3.json')
     imported = str(window.paths.root / 'imports' / 'model.model3.json')
     window.avatar_settings_runtime.complete(dict(model_path=imported, import_id='fixture', file_count=2,
         total_bytes=10, receipt_sha256='b' * 64))
