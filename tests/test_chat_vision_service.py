@@ -266,36 +266,64 @@ def test_fresh_requested_inspection_ignores_the_passive_context_deadline():
     asyncio.run(check())
 
 
-def test_last_monitor_closure_during_router_discards_passive_context_without_cancelling_chat():
+def test_disabling_continuous_vision_during_routing_discards_passive_context():
     selected = command('Why is this character upset?', vision=snapshot(
         context=visual_context(description='Retired passive scene.')))
     mailbox = StreamMailbox(selected)
 
-    async def close_monitor_during_route(request):
+    async def disable_during_route(request):
         assert 'Retired passive scene.' in request['messages'][1]['content']
         assert not mailbox.invalidate_background_context()
         yield {'type': 'text', 'delta': '{"target":"conversation"}'}
         yield {'type': 'done'}
 
-    registry = Registry(router=close_monitor_during_route)
+    registry = Registry(router=disable_during_route)
     asyncio.run(stream_chat(selected, mailbox, lambda: registry))
     assert mailbox.drain().state == 'completed' and mailbox.vision_dependencies == ()
     assert all('Retired passive scene.' not in request['messages'][0]['content']
                for request in registry.requests if request['role'] != 'router')
 
 
-def test_last_monitor_closure_between_freshness_check_and_publication_discards_passive_context():
+@pytest.mark.parametrize('before_route', (False, True))
+def test_one_analysis_failure_drops_only_its_passive_source_from_new_requests(before_route):
+    context = visual_context(sources=('screen', 'webcam'), description='Current screen scene.')
+    context['sources'][1]['description'] = 'Retired camera scene.'
+    selected = command('Why is this character upset?', vision=snapshot(context=context))
+    mailbox = StreamMailbox(selected)
+    if before_route:
+        assert not mailbox.invalidate_background_context('webcam')
+
+    async def route(request):
+        observations = request['messages'][1]['content']
+        assert 'Current screen scene.' in observations
+        assert ('Retired camera scene.' in observations) is not before_route
+        if not before_route:
+            assert not mailbox.invalidate_background_context('webcam')
+        yield {'type': 'text', 'delta': '{"target":"conversation"}'}
+        yield {'type': 'done'}
+
+    registry = Registry(router=route)
+    asyncio.run(stream_chat(selected, mailbox, lambda: registry))
+    assert mailbox.drain().state == 'completed' and mailbox.vision_dependencies == ('screen',)
+    assert 'router' in registry.slots
+    for request in registry.requests:
+        if request['role'] != 'router':
+            prompt = request['messages'][0]['content']
+            assert 'Current screen scene.' in prompt and 'Retired camera scene.' not in prompt
+
+
+def test_disabling_continuous_vision_between_freshness_check_and_publication_discards_passive_context():
     selected = command('We are discussing anime.', vision=snapshot(
         context=visual_context(description='Retired passive scene.')))
     mailbox = StreamMailbox(selected)
     publish_context = mailbox.publish_visual_context
 
-    def close_monitor_before_context(context, **options):
+    def disable_before_context(context, **options):
         if context is not None:
             assert not mailbox.invalidate_background_context()
         return publish_context(context, **options)
 
-    mailbox.publish_visual_context = close_monitor_before_context
+    mailbox.publish_visual_context = disable_before_context
     registry = Registry()
     asyncio.run(stream_chat(selected, mailbox, lambda: registry))
     assert mailbox.drain().state == 'completed' and mailbox.vision_dependencies == ()
@@ -303,11 +331,12 @@ def test_last_monitor_closure_between_freshness_check_and_publication_discards_p
                for request in registry.requests)
 
 
-def test_last_monitor_closure_after_passive_publication_cancels_late_reply():
+@pytest.mark.parametrize('source', (None, 'screen'))
+def test_passive_retirement_after_publication_cancels_only_a_reply_using_that_source(source):
     async def check():
         started = asyncio.Event()
 
-        async def await_monitor_closure(request):
+        async def await_retirement(request):
             started.set()
             await request['cancel_event'].wait()
             yield {'type': 'text', 'delta': surface('say+think', 'Late stale view.')}
@@ -316,10 +345,11 @@ def test_last_monitor_closure_after_passive_publication_cancels_late_reply():
         selected = command('We are discussing anime.', vision=snapshot(
             context=visual_context(description='Retired passive scene.')))
         mailbox = StreamMailbox(selected)
-        registry = Registry(surface_reply=await_monitor_closure)
+        registry = Registry(surface_reply=await_retirement)
         task = asyncio.create_task(stream_chat(selected, mailbox, lambda: registry))
         await asyncio.wait_for(started.wait(), 1)
-        assert mailbox.invalidate_background_context()
+        assert not mailbox.invalidate_background_context('webcam') and not mailbox.is_set()
+        assert mailbox.invalidate_background_context(source)
         await asyncio.wait_for(task, 1)
         update = mailbox.drain()
         assert update.state == 'cancelled' and not update.delta and not update.metadata
@@ -327,20 +357,21 @@ def test_last_monitor_closure_after_passive_publication_cancels_late_reply():
     asyncio.run(check())
 
 
-def test_last_monitor_closure_during_requested_inspection_preserves_its_independent_context():
+@pytest.mark.parametrize('source', (None, 'screen'))
+def test_passive_retirement_during_requested_inspection_preserves_its_independent_context(source):
     async def check():
         selected = command(vision=snapshot(context=visual_context(description='Retired passive scene.')))
         mailbox = StreamMailbox(selected)
         registry = Registry()
         task = asyncio.create_task(stream_chat(selected, mailbox, lambda: registry))
         await complete_inspection(mailbox)
-        assert not mailbox.invalidate_background_context()
+        assert not mailbox.invalidate_background_context(source)
         await asyncio.wait_for(task, 1)
         assert mailbox.drain().state == 'completed' and mailbox.vision_dependencies == ('screen',)
         assert all('Fresh inspected scene.' in request['messages'][0]['content']
                    and 'Retired passive scene.' not in request['messages'][0]['content']
                    for request in registry.requests)
-        assert not mailbox.invalidate_background_context()
+        assert not mailbox.invalidate_background_context(source)
         assert not mailbox.is_set()
     asyncio.run(check())
 
