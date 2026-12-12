@@ -63,6 +63,9 @@ def test_explicit_legacy_does_not_carry_native_artifact_fields(tmp_path):
     {"renderer": None, "core_dll": None, "core_sha256": None,
      "shader_dir": None, "save_renderer": True},
     {"renderer": "legacy"},
+    {"renderer": "software"},
+    {"renderer": "software", "core_dll": None, "core_sha256": None, "shader_dir": None,
+     "body_mode": "half"},
     {"native_core_render_probe": True},
 ])
 def test_incomplete_or_ambiguous_request_is_rejected_before_filesystem_work(tmp_path, changes):
@@ -188,6 +191,9 @@ def _fake_gui(monkeypatch):
         def setOrganizationName(self, value):
             pass
 
+        def setWindowIcon(self, value):
+            pass
+
         def exit(self, code):
             self.code = code
 
@@ -226,6 +232,7 @@ def _fake_gui(monkeypatch):
     class Window:
         def __init__(self):
             self.visible = True
+            self.launch_window_ready = _Signal()
             self.shutdown_flags = {"window_closed": True, "sdk_owner_released": True,
                                    "snapshot_pins_released": True}
 
@@ -237,6 +244,10 @@ def _fake_gui(monkeypatch):
 
         def show(self):
             self.visible = True
+
+        def open_from_launcher(self):
+            self.show()
+            self.launch_window_ready.emit(self)
 
         def report(self):
             return {"frames": 5, "error_type": None, "resource_cleanup_error_type": None}
@@ -266,9 +277,27 @@ def _fake_gui(monkeypatch):
         calls.append(("setup", args, deepcopy(kwargs)))
         return Window()
 
+    class Timer:
+        def __init__(self, parent):
+            self.timeout = _Signal()
+
+        def setSingleShot(self, value):
+            pass
+
+        def start(self, ms):
+            pass
+
+        def stop(self):
+            pass
+
+        @staticmethod
+        def singleShot(ms, fn):
+            fn()
+
     monkeypatch.setattr(QtWidgets, "QApplication", App)
+    monkeypatch.setattr(QtGui, "QIcon", lambda path: path)
     monkeypatch.setattr(QtGui, "QSurfaceFormat", Surface)
-    monkeypatch.setattr(QtCore, "QTimer", SimpleNamespace(singleShot=lambda ms, fn: fn()))
+    monkeypatch.setattr(QtCore, "QTimer", Timer)
     monkeypatch.setattr(process_lifetime, "ensure_process_lifetime", lambda: None)
     monkeypatch.setattr(power, "PowerEvents", Power)
     monkeypatch.setattr(avatar_loader, "AvatarSession", Session)
@@ -323,7 +352,12 @@ def test_setup_launch_accepts_explicit_native_draft_without_implicit_save(monkey
     assert not any(call[0] == "session" for call in calls)
 
 
-def test_cli_save_completes_before_qapplication_and_normal_launch(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("renderer", "selection"), [
+    ("legacy", {"backend": "legacy"}),
+    ("software", {"backend": "legacy", "graphics": "software"}),
+])
+def test_cli_save_completes_before_qapplication_and_normal_launch(monkeypatch, tmp_path,
+                                                                  renderer, selection):
     calls = _fake_gui(monkeypatch)
 
     def save(root, selection, *, model_path):
@@ -331,13 +365,14 @@ def test_cli_save_completes_before_qapplication_and_normal_launch(monkeypatch, t
         return deepcopy(selection), None
 
     monkeypatch.setattr(launcher, "_save_renderer_choice", save)
-    assert launcher.main(["--renderer", "legacy", "--save-renderer", "--data-dir",
+    assert launcher.main(["--renderer", renderer, "--save-renderer", "--data-dir",
         str(tmp_path / "data"), "--avatar", str(tmp_path / "Witch.model3.json"),
         "--smoke-test", "100"]) == 0
     assert [call[0] for call in calls].index("save") < [call[0] for call in calls].index("app")
+    assert next(call for call in calls if call[0] == "save")[2] == selection
     assert next(call for call in calls if call[0] == "save")[3] == tmp_path / "Witch.model3.json"
     request = next(call for call in calls if call[0] == "session")
-    assert request[2]["renderer_selection"] == {"backend": "legacy"}
+    assert request[2]["renderer_selection"] == selection
 
 
 def test_failed_save_stops_before_gui_and_emits_value_free_failure(monkeypatch, tmp_path, capsys):
