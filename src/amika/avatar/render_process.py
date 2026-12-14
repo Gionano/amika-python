@@ -20,7 +20,8 @@ import time
 import zlib
 
 from amika.core.process_lifetime import ProcessLifetimeError, ensure_process_lifetime
-from .scene_frames import (MAX_SCENE_HEIGHT, MAX_SCENE_WIDTH, SceneFrameBuffer,
+from .scene_frames import (DEFAULT_SCENE_HEIGHT, DEFAULT_SCENE_WIDTH,
+                           MAX_SCENE_HEIGHT, MAX_SCENE_WIDTH, SceneFrameBuffer,
                            next_scene_frame_ns, scene_tick_delay_ms)
 
 
@@ -271,6 +272,13 @@ def _command(data):
         except AnimationWireError:
             raise RenderWireError() from None
         allowed.update(result)
+    elif kind == "scene_size":
+        allowed.update(("width", "height"))
+        width, height = data.get("width"), data.get("height")
+        if (type(width) is not int or type(height) is not int
+                or not 64 <= width <= MAX_SCENE_WIDTH or not 64 <= height <= MAX_SCENE_HEIGHT):
+            raise RenderWireError()
+        result["width"], result["height"] = width, height
     elif kind not in ("snapshot", "close", "probe_context_loss"):
         raise RenderWireError()
     if data.keys() - allowed:
@@ -1258,7 +1266,8 @@ def _run_renderer(channel, token, scene_frames=None):
                      "report_at": 0.0, "image_at": 0.0, "finishing": False,
                      "context_probe_host": None, "display_id": None,
                      "activation_acknowledged": False, "visible": False,
-                     "target": None, "desktop_geometry": None}
+                     "target": None, "desktop_geometry": None,
+                     "scene_size": (DEFAULT_SCENE_WIDTH, DEFAULT_SCENE_HEIGHT)}
             scene_due_ns = None
             cpu_resolution = None
             if graphics_mode == "software":
@@ -1321,7 +1330,7 @@ def _run_renderer(channel, token, scene_frames=None):
             def resize_scene():
                 # These are physical framebuffer dimensions; the chat widget
                 # still scales the portrait to the same logical bounds.
-                width, height = cpu_resolution.size if cpu_resolution else (690, MAX_SCENE_HEIGHT)
+                width, height = cpu_resolution.size if cpu_resolution else state["scene_size"]
                 ratio = overlay.devicePixelRatioF()
                 overlay.resize(round(width / ratio), round(height / ratio))
 
@@ -1428,6 +1437,11 @@ def _run_renderer(channel, token, scene_frames=None):
                                 raise RenderWireError("command_failed")
                             overlay.set_caption(command["text"])
                             transport.emit("caption_ack", {"id": identity})
+                        elif kind == "scene_size":
+                            state["scene_size"] = (command["width"], command["height"])
+                            if state["target"] == "scene" and not cpu_resolution:
+                                resize_scene()
+                                overlay.update()
                         elif kind == "expression":
                             accepted = True
                             try:

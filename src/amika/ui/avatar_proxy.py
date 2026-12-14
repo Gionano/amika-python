@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QImage
 
 from amika.avatar.render_process import PRESENTATION_FIELDS, RendererProcess, _geometry
+from amika.avatar.scene_frames import MAX_SCENE_HEIGHT, MAX_SCENE_WIDTH
 from amika.avatar.caption_text import admit_caption
 from amika.avatar.playback_events import MAX_COUNTER, event_to_wire, validate_playback_event
 from amika.avatar.renderer_selection import renderer_selection as validate_renderer_selection
@@ -83,6 +84,8 @@ class NativeAvatarProxy(QObject):
         self._scene_sequence = 0
         self._scene_image = QImage()
         self._scene_streaming = True
+        self._scene_size = None
+        self._sent_scene_size = None
         self._frame_notifier = None
         self._notified_frames = None
         self._shown = False
@@ -149,6 +152,23 @@ class NativeAvatarProxy(QObject):
             self.process.set_scene_streaming(enabled)
             self._scene_streaming = enabled
             self._sync_frame_notifier()
+
+    def set_scene_size(self, width, height):
+        if (type(width) is not int or type(height) is not int
+                or not 64 <= width <= MAX_SCENE_WIDTH or not 64 <= height <= MAX_SCENE_HEIGHT):
+            raise ValueError("Invalid scene frame dimensions.")
+        size = (width, height)
+        self._scene_size = size
+        self._flush_scene_size()
+
+    def _flush_scene_size(self):
+        if (self._scene_size is None or self._scene_size == self._sent_scene_size
+                or self._closing or self._failed or not self.render_ready or self.process.stopped):
+            return
+        width, height = self._scene_size
+        if self.process.send({"kind": "scene_size", "id": uuid.uuid4().hex,
+                              "width": width, "height": height}):
+            self._sent_scene_size = self._scene_size
 
     def _sync_frame_notifier(self):
         frames = None
@@ -332,6 +352,7 @@ class NativeAvatarProxy(QObject):
                         raise ValueError("Renderer model session differs from its selection")
                     self._expressions = tuple(event.payload.get("expressions", ()))
                     self.render_ready = True
+                    self._flush_scene_size()
                     self.ready.emit()
                 elif event.kind in ("activated", "surface_ack"):
                     self._acknowledge_surface(event.payload, request)

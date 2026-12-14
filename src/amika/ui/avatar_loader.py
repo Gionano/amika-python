@@ -184,6 +184,7 @@ class AvatarSession(QObject):
         self._selected_renderer_choice = None
         self._selected_target = self._loading_target = self._active_target = "desktop"
         self._scene_streaming = True
+        self._scene_size = None
         self._loading_path = None
         self._active_path = None
         self._active_renderer_selection = None
@@ -284,6 +285,19 @@ class AvatarSession(QObject):
         for owner in (self.window, self._candidate):
             if owner is not None:
                 owner.set_scene_streaming(enabled)
+
+    def set_scene_size(self, width, height):
+        """Forward bounded physical scene dimensions to active and staged renderers."""
+        if self.closed or not self._isolated_mode:
+            return
+        size = (width, height)
+        if self._scene_size == size:
+            return
+        self._scene_size = size
+        for owner in (self.window, self._candidate):
+            setter = getattr(owner, "set_scene_size", None)
+            if setter is not None:
+                setter(width, height)
 
     def scene_image(self):
         if self.closed or self._suspended or self.window is None or self._active_target != "scene":
@@ -556,6 +570,8 @@ class AvatarSession(QObject):
             candidate.placement_changed.connect(lambda bounds: self._remember_placement(candidate, bounds))
         if not self._scene_streaming:
             candidate.set_scene_streaming(False)
+        if self._scene_size is not None:
+            candidate.set_scene_size(*self._scene_size)
         candidate.show()
 
     def _candidate_ready(self, generation, candidate):

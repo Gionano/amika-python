@@ -177,3 +177,17 @@ def test_spawned_worker_cannot_reuse_an_activation_or_acknowledge_another_target
     assert failed.payload["code"] == "worker_protocol"
     assert all(event.kind != "surface_ack" for event in events)
     assert process.read_scene_frame() is None
+
+
+def test_scene_size_command_validates_bounds_and_rejects_bad_fields():
+    admitted = wire._command({"kind": "scene_size", "id": "sz1", "width": 1035, "height": 1536})
+    assert admitted == {"kind": "scene_size", "id": "sz1", "width": 1035, "height": 1536}
+    for bad in (
+        {"kind": "scene_size", "id": "sz2", "width": 63, "height": 512},
+        {"kind": "scene_size", "id": "sz3", "width": MAX_SCENE_WIDTH + 1, "height": 512},
+        {"kind": "scene_size", "id": "sz4", "width": 690, "height": MAX_SCENE_HEIGHT + 1},
+        {"kind": "scene_size", "id": "sz5", "width": True, "height": 1024},
+        {"kind": "scene_size", "id": "sz6", "width": 690, "height": 1024, "extra": 1},
+    ):
+        with pytest.raises(wire.RenderWireError):
+            wire._command(bad)
