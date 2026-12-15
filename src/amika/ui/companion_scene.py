@@ -3,16 +3,20 @@
 from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from threading import Event
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QFileDialog, QSizePolicy, QWidget
 
+from amika.avatar.scene_frames import (
+    DEFAULT_SCENE_HEIGHT, DEFAULT_SCENE_WIDTH, MAX_SCENE_HEIGHT, MAX_SCENE_WIDTH,
+)
 from . import scene_background
 
 
 class CompanionScene(QWidget):
     background_changed = Signal()
     background_error = Signal(str)
+    scene_size_changed = Signal(int, int)
 
     def __init__(self, paths, parent=None, *, language='en'):
         super().__init__(parent)
@@ -21,6 +25,7 @@ class CompanionScene(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self._background = None
         self._avatar = QImage()
+        self._last_scene_size = None
         self.painted_frame_observer = None
         self._dialog = None
         self.set_language(language)
@@ -33,6 +38,10 @@ class CompanionScene(QWidget):
         self._timer.setInterval(30)
         self._timer.timeout.connect(self._collect)
         self._timer.start()
+        self._size_timer = QTimer(self)
+        self._size_timer.setSingleShot(True)
+        self._size_timer.setInterval(100)
+        self._size_timer.timeout.connect(self._emit_scene_size)
 
     def set_language(self, language):
         self._english = language != 'id'
@@ -108,10 +117,35 @@ class CompanionScene(QWidget):
         # on arrival instead of deferring it to a second, independent paint tick.
         self.repaint(previous.united(self._avatar_bounds()).toAlignedRect())
 
+    def desired_scene_size(self):
+        """Return bounded physical RGBA frame dimensions for the current pane and DPI."""
+        area = QRectF(self.rect())
+        if area.isEmpty():
+            return DEFAULT_SCENE_WIDTH, DEFAULT_SCENE_HEIGHT
+        ratio = max(1.0, float(self.devicePixelRatioF()))
+        scale = min(area.width() / DEFAULT_SCENE_WIDTH, 1.45 * area.height() / DEFAULT_SCENE_HEIGHT)
+        width = max(DEFAULT_SCENE_WIDTH, min(MAX_SCENE_WIDTH, round(DEFAULT_SCENE_WIDTH * scale * ratio)))
+        height = max(DEFAULT_SCENE_HEIGHT, min(MAX_SCENE_HEIGHT, round(DEFAULT_SCENE_HEIGHT * scale * ratio)))
+        return width, height
+
+    def _schedule_scene_size(self):
+        if not self._cancelled.is_set():
+            self._size_timer.start()
+
+    def _emit_scene_size(self):
+        if self._cancelled.is_set():
+            return
+        size = self.desired_scene_size()
+        if size != self._last_scene_size:
+            self._last_scene_size = size
+            self.scene_size_changed.emit(*size)
+
     def _avatar_bounds(self):
         if self._avatar.isNull():
             return QRectF()
         area = QRectF(self.rect())
+        if area.isEmpty():
+            return QRectF()
         frame = QRectF(self._avatar.rect())
         # The reference's desktop camera zooms to a half-body shot using
         # 1.45 scale and a -0.50 vertical offset in normalized units.
@@ -121,6 +155,19 @@ class CompanionScene(QWidget):
         if target.height() > area.height():
             target.moveTop(area.height() * .025)
         return target
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._schedule_scene_size()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._schedule_scene_size()
+
+    def event(self, event):
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._schedule_scene_size()
+        return super().event(event)
 
     def paintEvent(self, event):
         area = QRectF(self.rect())
@@ -145,6 +192,7 @@ class CompanionScene(QWidget):
         if not self._cancelled.is_set():
             self._cancelled.set()
             self._timer.stop()
+            self._size_timer.stop()
             if self._dialog is not None:
                 self._dialog.reject()
             self._executor.shutdown(wait=False, cancel_futures=True)

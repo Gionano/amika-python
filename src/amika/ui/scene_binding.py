@@ -23,6 +23,9 @@ class SceneBinding(QObject):
         if affinity_factory is None and QGuiApplication.platformName() == "windows":
             self._affinity_factory = set_capture_exclusion
         self._closed = False
+        size_signal = getattr(scene, "scene_size_changed", None)
+        if size_signal is not None:
+            size_signal.connect(self._sync_scene_size)
         window.installEventFilter(self)
         self.bind()
 
@@ -41,6 +44,7 @@ class SceneBinding(QObject):
                     signal.connect(callback)
                     self._connections.append((signal, callback))
         self._sync_streaming()
+        self._sync_scene_size()
         self._refresh()
 
     def set_avatar_visible(self, visible):
@@ -86,6 +90,19 @@ class SceneBinding(QObject):
         if setter is not None:
             setter(self.avatar_visible and self.window.isVisible() and not self.window.isMinimized())
 
+    def _sync_scene_size(self, width=None, height=None):
+        if self._closed:
+            return
+        setter = getattr(self.session, "set_scene_size", None)
+        if setter is None:
+            return
+        if width is None or height is None:
+            desired = getattr(self.scene, "desired_scene_size", None)
+            if desired is None:
+                return
+            width, height = desired()
+        setter(width, height)
+
     def _exclude_from_capture(self):
         if self._affinity_factory is None or not self.window.isVisible():
             return
@@ -113,6 +130,12 @@ class SceneBinding(QObject):
         if self._closed:
             return
         self._closed = True
+        size_signal = getattr(self.scene, "scene_size_changed", None)
+        if size_signal is not None:
+            try:
+                size_signal.disconnect(self._sync_scene_size)
+            except (RuntimeError, TypeError):
+                pass
         self.window.removeEventFilter(self)
         self._detach()
         self.scene.set_avatar_frame(None)

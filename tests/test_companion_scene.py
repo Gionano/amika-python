@@ -248,3 +248,22 @@ def test_close_fences_slow_import_and_reports_pending_worker(scene, tmp_path, ap
     finally:
         release.set()
     assert scene.shutdown(timeout=3)
+
+
+def test_desired_scene_size_scales_with_dpi_and_bounds(scene, monkeypatch):
+    from amika.avatar.scene_frames import (
+        DEFAULT_SCENE_HEIGHT, DEFAULT_SCENE_WIDTH, MAX_SCENE_HEIGHT, MAX_SCENE_WIDTH,
+    )
+
+    scene.resize(900, 700)
+    monkeypatch.setattr(scene, "devicePixelRatioF", lambda: 1.0)
+    w1, h1 = scene.desired_scene_size()
+    assert (w1, h1) == (DEFAULT_SCENE_WIDTH, DEFAULT_SCENE_HEIGHT)
+
+    monkeypatch.setattr(scene, "devicePixelRatioF", lambda: 1.5)
+    w2, h2 = scene.desired_scene_size()
+    assert DEFAULT_SCENE_WIDTH < w2 <= MAX_SCENE_WIDTH
+    assert DEFAULT_SCENE_HEIGHT < h2 <= MAX_SCENE_HEIGHT
+
+    monkeypatch.setattr(scene, "devicePixelRatioF", lambda: 8.0)
+    assert scene.desired_scene_size() == (MAX_SCENE_WIDTH, MAX_SCENE_HEIGHT)

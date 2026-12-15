@@ -96,3 +96,35 @@ def test_failed_affinity_retries_when_scene_window_is_shown_again(app):
     finally:
         binding.close()
         window.close()
+
+
+def test_scene_binding_forwards_desired_scene_size_updates(app):
+    class SizeScene(QObject):
+        scene_size_changed = Signal(int, int)
+
+        def __init__(self):
+            super().__init__()
+            self.frames = []
+
+        def set_avatar_frame(self, image):
+            self.frames.append(image)
+
+        def desired_scene_size(self):
+            return 1035, 1536
+
+    window = QWidget()
+    window.language = "en"
+    session = Session()
+    sizes = []
+    session.set_scene_size = lambda w, h: sizes.append((w, h))
+    scene = SizeScene()
+    binding = SceneBinding(window, scene, lambda: session, affinity_factory=lambda _h, _e: SimpleNamespace(applied=True))
+    try:
+        assert sizes == [(1035, 1536)]
+        scene.scene_size_changed.emit(1200, 1780)
+        assert sizes == [(1035, 1536), (1200, 1780)]
+    finally:
+        binding.close()
+        window.close()
+    scene.scene_size_changed.emit(800, 1100)
+    assert sizes == [(1035, 1536), (1200, 1780)]
