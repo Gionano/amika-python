@@ -250,6 +250,63 @@ def test_close_fences_slow_import_and_reports_pending_worker(scene, tmp_path, ap
     assert scene.shutdown(timeout=3)
 
 
+def test_avatar_drag_clamps_scales_proportionally_and_resets(scene, app):
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    scene.resize(400, 300)
+    avatar = QImage(690, 1024, QImage.Format.Format_RGBA8888)
+    avatar.fill(QColor(180, 120, 220, 255))
+    scene.set_avatar_frame(avatar)
+    initial = scene._avatar_bounds()
+    start = initial.center()
+    press = QMouseEvent(
+        QEvent.Type.MouseButtonPress, start, start,
+        Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    )
+    scene.mousePressEvent(press)
+    target = QPointF(340, 240)
+    move = QMouseEvent(
+        QEvent.Type.MouseMove, target, target,
+        Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    )
+    scene.mouseMoveEvent(move)
+    release = QMouseEvent(
+        QEvent.Type.MouseButtonRelease, target, target,
+        Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+    )
+    scene.mouseReleaseEvent(release)
+    moved = scene._avatar_bounds()
+    assert abs(moved.center().x() - 340) < 1.5
+    assert abs(moved.center().y() - 240) < 1.5
+
+    # Clamps to [0, 1] when dragged past the scene edges.
+    scene.mousePressEvent(QMouseEvent(
+        QEvent.Type.MouseButtonPress, moved.center(), moved.center(),
+        Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    ))
+    scene.mouseMoveEvent(QMouseEvent(
+        QEvent.Type.MouseMove, QPointF(9999, -9999), QPointF(9999, -9999),
+        Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+    ))
+    scene.mouseReleaseEvent(QMouseEvent(
+        QEvent.Type.MouseButtonRelease, QPointF(9999, -9999), QPointF(9999, -9999),
+        Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+    ))
+    assert scene._avatar_center == QPointF(1.0, 0.0)
+
+    # Stays proportional on resize.
+    scene.resize(800, 600)
+    resized = scene._avatar_bounds()
+    assert abs(resized.center().x() - 800) < 1.5
+    assert abs(resized.center().y() - 0) < 1.5
+
+    # Reset restores the default centered half-body framing.
+    scene.reset_avatar_position()
+    assert scene._avatar_center is None
+    assert abs(scene._avatar_bounds().center().x() - 400) < 1.5
+
+
 def test_desired_scene_size_scales_with_dpi_and_bounds(scene, monkeypatch):
     from amika.avatar.scene_frames import (
         DEFAULT_SCENE_HEIGHT, DEFAULT_SCENE_WIDTH, MAX_SCENE_HEIGHT, MAX_SCENE_WIDTH,

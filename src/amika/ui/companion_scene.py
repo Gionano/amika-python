@@ -3,7 +3,7 @@
 from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
 from threading import Event
 
-from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QFileDialog, QSizePolicy, QWidget
 
@@ -23,8 +23,11 @@ class CompanionScene(QWidget):
         self.setObjectName('companionScene')
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.setMouseTracking(True)
         self._background = None
         self._avatar = QImage()
+        self._avatar_center = None
+        self._grab_offset = None
         self._last_scene_size = None
         self.painted_frame_observer = None
         self._dialog = None
@@ -113,9 +116,20 @@ class CompanionScene(QWidget):
             return
         previous = self._avatar_bounds()
         self._avatar = QImage(image) if image is not None else QImage()
+        if self._avatar.isNull():
+            self._grab_offset = None
+            self.unsetCursor()
         # The isolated worker already coalesces frames. Present its latest frame
         # on arrival instead of deferring it to a second, independent paint tick.
         self.repaint(previous.united(self._avatar_bounds()).toAlignedRect())
+
+    def reset_avatar_position(self):
+        if self._avatar_center is None and self._grab_offset is None:
+            return
+        previous = self._avatar_bounds()
+        self._avatar_center = None
+        self._grab_offset = None
+        self.update(previous.united(self._avatar_bounds()).toAlignedRect())
 
     def desired_scene_size(self):
         """Return bounded physical RGBA frame dimensions for the current pane and DPI."""
@@ -151,10 +165,60 @@ class CompanionScene(QWidget):
         # 1.45 scale and a -0.50 vertical offset in normalized units.
         scale = min(area.width() / frame.width(), 1.45 * area.height() / frame.height())
         target = QRectF(0, 0, frame.width() * scale, frame.height() * scale)
-        target.moveCenter(area.center())
-        if target.height() > area.height():
-            target.moveTop(area.height() * .025)
+        if self._avatar_center is not None:
+            target.moveCenter(QPointF(area.left() + area.width() * self._avatar_center.x(),
+                                      area.top() + area.height() * self._avatar_center.y()))
+        else:
+            target.moveCenter(area.center())
+            if target.height() > area.height():
+                target.moveTop(area.height() * .025)
         return target
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and not self._avatar.isNull():
+            bounds = self._avatar_bounds()
+            point = event.position()
+            if bounds.contains(point):
+                self._grab_offset = point - bounds.center()
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._grab_offset is not None and not self._avatar.isNull():
+            area = QRectF(self.rect())
+            if not area.isEmpty():
+                previous = self._avatar_bounds()
+                center = event.position() - self._grab_offset
+                self._avatar_center = QPointF(
+                    max(0.0, min(1.0, (center.x() - area.left()) / area.width())),
+                    max(0.0, min(1.0, (center.y() - area.top()) / area.height())),
+                )
+                self.update(previous.united(self._avatar_bounds()).toAlignedRect())
+            event.accept()
+            return
+        if not self._avatar.isNull() and self._avatar_bounds().contains(event.position()):
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._grab_offset is not None:
+            self._grab_offset = None
+            if not self._avatar.isNull() and self._avatar_bounds().contains(event.position()):
+                self.setCursor(Qt.CursorShape.OpenHandCursor)
+            else:
+                self.unsetCursor()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def leaveEvent(self, event):
+        if self._grab_offset is None:
+            self.unsetCursor()
+        super().leaveEvent(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
