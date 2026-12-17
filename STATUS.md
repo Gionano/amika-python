@@ -1,6 +1,6 @@
 # Migration status
 
-Updated 2026-12-12 (Asia/Jakarta).
+Updated 2026-12-17 (Asia/Jakarta).
 
 Current character scope: **Witch only**. Other character models and the Hiyori
 default candidate are retired. Earlier multi-character measurements below remain
@@ -5263,3 +5263,31 @@ $env:QT_QPA_PLATFORM = 'windows'
   and the existing profile directory is present. The installed `--doctor`
   ran with only Windows directories on PATH. See
   `.local/prototype-0.1.18/host-upgrade.json` and `installed-doctor.json`.
+
+## 2026-12-17 — Draggable & DPI-sharp Widgets (0.1.19) and Godot desktop/wallpaper prototype
+
+- Added left-button Witch dragging with normalized clamping, resize
+  proportionality, cursor feedback, and `reset_avatar_position()` to
+  `src/amika/ui/companion_scene.py`.
+- Raised `SceneFrameBuffer` bounds to **1536×2048** (`src/amika/avatar/scene_frames.py`)
+  and wired a validated `scene_size` command across `render_process.py`,
+  `avatar_proxy.py`, `avatar_loader.py`, `scene_binding.py`, and
+  `companion_scene.py` so GPU chat frames render at the pane's physical DPI
+  resolution instead of fixed `690×1024`.
+- All **224** focused scene/renderer/playback tests and `ruff check` passed.
+  Live Windows checks with the local Witch model passed drag and DPI sizing
+  at 100% (`762×1131`, **60.28 FPS** over 301 frames) and `QT_SCALE_FACTOR=1.5`
+  (`932×1383`, **59.83 FPS** over 299 frames). See
+  `.local/prototype-0.1.19/live-widgets/`.
+- Built and audited `.local/prototype-0.1.19/Amika Prototype Setup 0.1.19.exe`
+  (77,896,283 bytes, SHA-256
+  `a19fb01ab7a37300a3eedd7c2abeb1bb32f4191cdae0b13c51627140c2119967`,
+  executable SHA-256
+  `df965e602800730ebacfe6ada4810a2885fce9d2f9b4aacfda0ffe256899d179`).
+  All 240 frozen Amika modules matched source; bundle, strict LGPL codec,
+  and private-model audits passed. Upgraded this PC from 0.1.18 to 0.1.19 in
+  place: Inno exited 0 without reboot, Windows registered 0.1.19, all 539
+  installed files matched the audited bundle, Desktop and Start menu shortcuts
+  are present, the existing profile directory is preserved, and installed
+  `--doctor` passed with Windows-only PATH. See
+  `.local/prototype-0.1.19/host-upgrade.json` and `installed-doctor.json`.
