@@ -1,6 +1,6 @@
 # Migration status
 
-Updated 2026-12-17 (Asia/Jakarta).
+Updated 2026-12-19 (Asia/Jakarta).
 
 Current character scope: **Witch only**. Other character models and the Hiyori
 default candidate are retired. Earlier multi-character measurements below remain
@@ -5291,3 +5291,15 @@ $env:QT_QPA_PLATFORM = 'windows'
   are present, the existing profile directory is preserved, and installed
   `--doctor` passed with Windows-only PATH. See
   `.local/prototype-0.1.19/host-upgrade.json` and `installed-doctor.json`.
+- Added Windows `WorkerW` wallpaper parenting (`src/amika/desktop/wallpaper.py`)
+  and authenticated loopback supervisor (`src/amika/desktop/godot_bridge.py`)
+  with **6/6** passing deterministic tests and clean `ruff check`.
+- Staged and verified the isolated Godot 4.8 (`gl_compatibility`, RTX 5050) +
+  GDCubism v0.11.0-5.r.5 + Live2D Cubism Core 5-r.5 prototype under
+  `.local/godot-desktop-prototype/` (`MANIFEST.json` records hashes/licenses).
+  Live Windows `--auto-demo` with the local Witch model passed: transparent
+  floating launch (`60.0 FPS`), `WorkerW` wallpaper attach behind desktop
+  icons (`60.0 FPS`), detach back to floating (`57.0–60.0 FPS`), fixture
+  lip-sync/torso/head pose streaming, and clean shutdown (`Shutdown clean: True`).
+  Fixed `godot_bridge.py` to pass `DEVNULL` stdio (avoiding Godot's piped-stdio
+  startup stall on Windows).
