@@ -520,7 +520,7 @@ def _event(data, token):
                 or any(type(payload[key]) is not bool for key in PRESENTATION_FIELDS)):
             raise RenderWireError()
         _identifier(payload["id"])
-    elif kind == "caption_ack":
+    elif kind in ("caption_ack", "scene_size_ack"):
         if set(payload) != {"id"}:
             raise RenderWireError()
         _identifier(payload["id"])
@@ -720,7 +720,7 @@ class RendererProcess:
                 or any(event.kind in ("closed", "failed") for event in events)):
             events = tuple(event for event in events if event.kind not in (
                 "ready", "activated", "motion_start_ack", "motion_cancel_ack", "animation_events",
-                "presentation_ack", "surface_ack", "caption_ack", "placement_changed"))
+                "presentation_ack", "surface_ack", "caption_ack", "scene_size_ack", "placement_changed"))
         return events
 
     def scene_frame_source(self):
@@ -938,7 +938,8 @@ class RendererProcess:
                         ready = True
                     elif event.kind in ("activated", "surface_ack", "expression_ack", "configure_ack",
                                         "playback_ack", "display_ack", "motion_start_ack",
-                                        "motion_cancel_ack", "presentation_ack", "caption_ack") or (
+                                        "motion_cancel_ack", "presentation_ack", "caption_ack",
+                                        "scene_size_ack") or (
                             event.kind == "snapshot" and "id" in event.payload):
                         identity = event.payload["id"]
                         expected = {"activated": "activate", "surface_ack": "surface", "expression_ack": "expression",
@@ -948,6 +949,7 @@ class RendererProcess:
                                     "motion_cancel_ack": "motion_cancel",
                                     "presentation_ack": "presentation",
                                     "caption_ack": "caption",
+                                    "scene_size_ack": "scene_size",
                                     "snapshot": "snapshot"}[event.kind]
                         request = pending.pop(identity, None)
                         if request is None or request[0] != expected or not ready:
@@ -1442,6 +1444,7 @@ def _run_renderer(channel, token, scene_frames=None):
                             if state["target"] == "scene" and not cpu_resolution:
                                 resize_scene()
                                 overlay.update()
+                            transport.emit("scene_size_ack", {"id": identity})
                         elif kind == "expression":
                             accepted = True
                             try:

@@ -191,3 +191,5 @@ def test_scene_size_command_validates_bounds_and_rejects_bad_fields():
     ):
         with pytest.raises(wire.RenderWireError):
             wire._command(bad)
+    ack = wire._event({"token": "t", "kind": "scene_size_ack", "payload": {"id": "sz1"}}, "t")
+    assert ack.kind == "scene_size_ack" and ack.payload == {"id": "sz1"}
