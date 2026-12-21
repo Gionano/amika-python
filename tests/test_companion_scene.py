@@ -324,3 +324,46 @@ def test_desired_scene_size_scales_with_dpi_and_bounds(scene, monkeypatch):
 
     monkeypatch.setattr(scene, "devicePixelRatioF", lambda: 8.0)
     assert scene.desired_scene_size() == (MAX_SCENE_WIDTH, MAX_SCENE_HEIGHT)
+
+
+def test_avatar_wheel_zoom_scales_bounds_scene_size_and_resets(scene, monkeypatch):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from amika.ui.companion_scene import MAX_AVATAR_ZOOM, MIN_AVATAR_ZOOM
+
+    scene.resize(600, 500)
+    monkeypatch.setattr(scene, "devicePixelRatioF", lambda: 1.0)
+    avatar = QImage(690, 1024, QImage.Format.Format_RGBA8888)
+    avatar.fill(QColor(180, 120, 220, 255))
+    scene.set_avatar_frame(avatar)
+
+    def wheel(angle_y):
+        event = QWheelEvent(
+            QPointF(300, 250), QPointF(300, 250), QPoint(0, 0), QPoint(0, angle_y),
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase, False,
+        )
+        scene.wheelEvent(event)
+
+    base = scene._avatar_bounds()
+    base_size = scene.desired_scene_size()
+
+    wheel(240)
+    zoomed_in = scene._avatar_bounds()
+    assert zoomed_in.width() > base.width() and zoomed_in.height() > base.height()
+    assert scene.desired_scene_size()[1] >= base_size[1]
+
+    wheel(-480)
+    zoomed_out = scene._avatar_bounds()
+    assert zoomed_out.width() < base.width() and zoomed_out.height() < base.height()
+
+    for _ in range(30):
+        wheel(240)
+    assert scene._avatar_zoom == MAX_AVATAR_ZOOM
+    for _ in range(40):
+        wheel(-240)
+    assert scene._avatar_zoom == MIN_AVATAR_ZOOM
+
+    scene.reset_avatar_position()
+    assert scene._avatar_zoom == 1.0
+    assert abs(scene._avatar_bounds().width() - base.width()) < 0.5

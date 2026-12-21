@@ -26,7 +26,7 @@ def monitors():
         token = sha256(json.dumps(key, ensure_ascii=True).encode('ascii')).hexdigest()
         if token in result:
             raise DisplayError('ambiguous_display_identity')
-        result[token] = _qt_rectangle(screen.availableGeometry())
+        result[token] = _qt_rectangle(screen.geometry())
         if screen == primary:
             primary_key = token
     return result, primary_key
@@ -55,16 +55,15 @@ def restore_placement(saved, areas, primary):
     x, y, width, height = records.get(target, records[last])
     if min(wide, high) < 64:
         return None
-    if width > wide or height > high:
-        if wide * height <= high * width:
-            width, height = wide, max(64, height * wide // width)
-        else:
-            width, height = max(64, width * high // height), high
     if target not in records:
+        if width > wide or height > high:
+            if wide * height <= high * width:
+                width, height = wide, max(64, height * wide // width)
+            else:
+                width, height = max(64, width * high // height), high
         x, y = wide - width, high - height
-    x = min(max(x, 0), wide - width)
-    y = min(max(y, 0), high - height)
-    return list(plan_placement((left + x, top + y, width, height), areas[target]))
+        return list(plan_placement((left + x, top + y, width, height), areas[target]))
+    return list(_rectangle((left + x, top + y, width, height), avatar=True))
 
 
 def _validate(last, records):

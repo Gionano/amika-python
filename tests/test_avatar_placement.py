@@ -39,6 +39,14 @@ def test_overlap_chooses_monitor_and_offscreen_drag_is_ignored():
     assert capture_placement((3000, 0, 420, 620), AREAS) is None
 
 
+def test_edge_crossing_placement_restores_without_snapping_inside_work_area(tmp_path):
+    path = tmp_path / 'avatar-placement.json'
+    captured = capture_placement((-180, 520, 420, 620), {PRIMARY: AREAS[PRIMARY]})
+    assert captured == (PRIMARY, (-180, 480, 420, 620))
+    save_placements(path, dict([captured]))
+    assert restore_placement(read_placement(path), {PRIMARY: AREAS[PRIMARY]}, PRIMARY) == [-180, 520, 420, 620]
+
+
 def test_bad_store_is_left_untouched(tmp_path):
     path = tmp_path / 'avatar-placement.json'
     assert read_placement(path) == (None, {})

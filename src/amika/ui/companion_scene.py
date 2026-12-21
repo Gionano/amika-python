@@ -13,6 +13,11 @@ from amika.avatar.scene_frames import (
 from . import scene_background
 
 
+MIN_AVATAR_ZOOM = 0.35
+MAX_AVATAR_ZOOM = 3.0
+_ZOOM_STEP = 1.1
+
+
 class CompanionScene(QWidget):
     background_changed = Signal()
     background_error = Signal(str)
@@ -27,6 +32,7 @@ class CompanionScene(QWidget):
         self._background = None
         self._avatar = QImage()
         self._avatar_center = None
+        self._avatar_zoom = 1.0
         self._grab_offset = None
         self._last_scene_size = None
         self.painted_frame_observer = None
@@ -124,12 +130,14 @@ class CompanionScene(QWidget):
         self.repaint(previous.united(self._avatar_bounds()).toAlignedRect())
 
     def reset_avatar_position(self):
-        if self._avatar_center is None and self._grab_offset is None:
+        if self._avatar_center is None and self._grab_offset is None and self._avatar_zoom == 1.0:
             return
         previous = self._avatar_bounds()
         self._avatar_center = None
         self._grab_offset = None
+        self._avatar_zoom = 1.0
         self.update(previous.united(self._avatar_bounds()).toAlignedRect())
+        self._schedule_scene_size()
 
     def desired_scene_size(self):
         """Return bounded physical RGBA frame dimensions for the current pane and DPI."""
@@ -137,7 +145,7 @@ class CompanionScene(QWidget):
         if area.isEmpty():
             return DEFAULT_SCENE_WIDTH, DEFAULT_SCENE_HEIGHT
         ratio = max(1.0, float(self.devicePixelRatioF()))
-        scale = min(area.width() / DEFAULT_SCENE_WIDTH, 1.45 * area.height() / DEFAULT_SCENE_HEIGHT)
+        scale = min(area.width() / DEFAULT_SCENE_WIDTH, 1.45 * area.height() / DEFAULT_SCENE_HEIGHT) * self._avatar_zoom
         width = max(DEFAULT_SCENE_WIDTH, min(MAX_SCENE_WIDTH, round(DEFAULT_SCENE_WIDTH * scale * ratio)))
         height = max(DEFAULT_SCENE_HEIGHT, min(MAX_SCENE_HEIGHT, round(DEFAULT_SCENE_HEIGHT * scale * ratio)))
         return width, height
@@ -163,7 +171,7 @@ class CompanionScene(QWidget):
         frame = QRectF(self._avatar.rect())
         # The reference's desktop camera zooms to a half-body shot using
         # 1.45 scale and a -0.50 vertical offset in normalized units.
-        scale = min(area.width() / frame.width(), 1.45 * area.height() / frame.height())
+        scale = min(area.width() / frame.width(), 1.45 * area.height() / frame.height()) * self._avatar_zoom
         target = QRectF(0, 0, frame.width() * scale, frame.height() * scale)
         if self._avatar_center is not None:
             target.moveCenter(QPointF(area.left() + area.width() * self._avatar_center.x(),
@@ -173,6 +181,22 @@ class CompanionScene(QWidget):
             if target.height() > area.height():
                 target.moveTop(area.height() * .025)
         return target
+
+    def wheelEvent(self, event):
+        if self._avatar.isNull():
+            super().wheelEvent(event)
+            return
+        delta = event.angleDelta().y() or event.pixelDelta().y()
+        if not delta:
+            super().wheelEvent(event)
+            return
+        previous = self._avatar_bounds()
+        zoom = max(MIN_AVATAR_ZOOM, min(MAX_AVATAR_ZOOM, self._avatar_zoom * (_ZOOM_STEP ** (delta / 120.0))))
+        if zoom != self._avatar_zoom:
+            self._avatar_zoom = zoom
+            self.update(previous.united(self._avatar_bounds()).toAlignedRect())
+            self._schedule_scene_size()
+        event.accept()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and not self._avatar.isNull():
@@ -191,9 +215,10 @@ class CompanionScene(QWidget):
             if not area.isEmpty():
                 previous = self._avatar_bounds()
                 center = event.position() - self._grab_offset
+                pad = max(0.0, self._avatar_zoom - 1.0) * 0.5
                 self._avatar_center = QPointF(
-                    max(0.0, min(1.0, (center.x() - area.left()) / area.width())),
-                    max(0.0, min(1.0, (center.y() - area.top()) / area.height())),
+                    max(-pad, min(1.0 + pad, (center.x() - area.left()) / area.width())),
+                    max(-pad, min(1.0 + pad, (center.y() - area.top()) / area.height())),
                 )
                 self.update(previous.united(self._avatar_bounds()).toAlignedRect())
             event.accept()

@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QWidget
 
-from amika.desktop.display import DisplayError, MAX_AVATAR_EXTENT, plan_placement
+from amika.desktop.display import DisplayError, MAX_AVATAR_EXTENT, _rectangle, plan_placement
 
 from .caption_widget import OverlayCaption
 
@@ -34,7 +34,7 @@ def resize_bounds(origin, dx, dy, horizontal, vertical, work_area):
         y += height - new_height
     elif not vertical:
         y += (height - new_height) // 2
-    return plan_placement((x, y, new_width, new_height), work_area)
+    return _rectangle((x, y, new_width, new_height), avatar=True)
 
 
 class _EditGuide(QWidget):
@@ -165,10 +165,8 @@ class EditableOverlay(QOpenGLWidget):
         if gesture is None or self._bounds() == gesture[0]:
             return
         try:
-            bounds, area = self._bounds(), self._work_area(point)
-            if bounds[2] > area[2] or bounds[3] > area[3]:
-                bounds = resize_bounds(bounds, 0, 0, 1, 1, area)
-            self.setGeometry(*plan_placement(bounds, area))
+            bounds = _rectangle(self._bounds(), avatar=True)
+            self.setGeometry(*bounds)
         except DisplayError:
             self.setGeometry(*gesture[0])
             return
