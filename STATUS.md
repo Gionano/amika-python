@@ -1,6 +1,6 @@
 # Migration status
 
-Updated 2026-12-19 (Asia/Jakarta).
+Updated 2026-12-22 (Asia/Jakarta).
 
 Current character scope: **Witch only**. Other character models and the Hiyori
 default candidate are retired. Earlier multi-character measurements below remain
@@ -5303,3 +5303,37 @@ $env:QT_QPA_PLATFORM = 'windows'
   lip-sync/torso/head pose streaming, and clean shutdown (`Shutdown clean: True`).
   Fixed `godot_bridge.py` to pass `DEVNULL` stdio (avoiding Godot's piped-stdio
   startup stall on Windows).
+
+## 2026-12-21 — Fix `scene_size` ACK timeout causing "Witch is unavailable" (0.1.20)
+
+- Root cause in 0.1.19: `RendererProcess` tracks every outgoing command in
+  `pending` with a 5-second ACK deadline (`src/amika/avatar/render_process.py`),
+  but the new `scene_size` command did not emit an acknowledgment. Five seconds
+  after chat opened, the pending deadline expired with `timeout`, killing the
+  renderer child; automatic recovery resent `scene_size`, timed out again, and
+  left chat showing `"Witch is unavailable. Restart Amika to try again."`.
+- Added `scene_size_ack` admission in `_event()`, pending matching in
+  `_attempt()`, and emission in `_run_renderer()` (`src/amika/avatar/render_process.py`),
+  plus ACK validation in `tests/test_avatar_scene_frames.py`.
+- Verified with `pytest` (`test_avatar_scene_frames.py`, `test_avatar_render_process.py`,
+  `test_companion_scene.py`, `test_scene_binding.py`), `ruff check`, and an
+  8-second live Windows Widgets check with mid-run resize (398 frames across
+  `762×1131` → `703×1044`, zero failures or status errors).
+- Removed work-area edge clamping on desktop overlay drag/resize
+  (`src/amika/avatar/overlay_editor.py`) and saved placement restore
+  (`src/amika/desktop/avatar_placement.py`) so Witch can cross monitor edges
+  and the taskbar; `reset_bounds()` still snaps back onto the visible screen.
+- Added mouse-wheel zoom (`0.35×`–`3.0×`, `MIN_AVATAR_ZOOM`/`MAX_AVATAR_ZOOM`)
+  to `CompanionScene` (`src/amika/ui/companion_scene.py`), scaling both bounds
+  and DPI `desired_scene_size()` and expanding pan range when zoomed in.
+- Verified with `pytest` (**95 passed** across overlay editor, placement,
+  companion scene, scene binding, scene frames, and display suites) and clean
+  `ruff check`.
+- Built and audited `.local/prototype-0.1.20/Amika Prototype Setup 0.1.20.exe`
+  (77,905,971 bytes, SHA-256
+  `42cbf1fb523caca60ec68e2472d6efa432f812506b9342dd2f3d19e18d4e3516`,
+  executable SHA-256
+  `7b3dbde074e4fcd808c02e5595c1b65893d181890acdd9ca32b26224911cdb9c`).
+  All 240 frozen Amika modules matched source; bundle, strict LGPL codec, and
+  private-model audits passed. Host upgrade of `%LOCALAPPDATA%\Programs\AmikaPrototype`
+  to 0.1.20 awaits user run/confirmation.

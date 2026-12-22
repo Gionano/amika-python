@@ -1,3 +1,3 @@
 """Amika native Python companion."""
 
-__version__ = "0.1.19"
+__version__ = "0.1.20"
