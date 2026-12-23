@@ -4,22 +4,22 @@ from copy import deepcopy
 
 from .schema import (IMAGE_PATH_FIELDS, PREFERENCE_FIELDS, SLOT_NAMES, SettingsError,
                      bounded, endpoint, identifier, object_fields, validate_document,
-                     validate_images, validate_preferences, validate_profile, validate_slot,
-                     validate_vision)
+                     validate_images, validate_personality, validate_preferences, validate_profile,
+                     validate_slot, validate_vision)
 from .secrets import validate_secret_values
 from amika.setup.progress import REQUIRED_SETUP_STEPS, STEP_NAMES
 
 
 DEFAULT_PREFERENCES = {name: False for name in PREFERENCE_FIELDS}
 FORM_SLOTS = {
-    'language': (), 'chat': ('llm', 'surface', 'reflection', 'router', 'planner'),
+    'language': (), 'personality': (), 'chat': ('llm', 'surface', 'reflection', 'router', 'planner'),
     'voice': ('tts', 'surface', 'reflection', 'router'), 'hearing': ('stt',),
     'vision': ('vision', 'visionFilter'), 'pap': ('planner',),
     'memory': ('memoryWriter', 'memoryEmbedding'), 'privacy': (), 'start': (),
     'providers': SLOT_NAMES,
 }
 FORM_PREFERENCES = {
-    'language': (), 'chat': (), 'voice': ('voiceEnabled', 'automaticConversationEnabled'),
+    'language': (), 'personality': (), 'chat': (), 'voice': ('voiceEnabled', 'automaticConversationEnabled'),
     'hearing': ('pttEnabled', 'handsFreeEnabled'),
     'vision': ('visionEnabled', 'visionCommentaryEnabled'), 'pap': ('papEnabled',),
     'memory': ('memoryEnabled',), 'privacy': ('screenCaptureAllowed', 'cameraCaptureAllowed'),
@@ -54,6 +54,8 @@ def validate_form(step, values):
         allowed.add('images' if step == 'pap' else 'memory')
     if step == 'vision':
         allowed.add('vision')
+    if step == 'personality':
+        allowed.add('personality')
     object_fields(values, allowed)
     checked = deepcopy(bounded(values))
     if 'ui' in checked:
@@ -67,6 +69,8 @@ def validate_form(step, values):
         validate_images(checked['images'])
     if 'vision' in checked:
         validate_vision(checked['vision'])
+    if 'personality' in checked:
+        checked['personality'] = validate_personality(checked['personality'])
     if 'memory' in checked:
         candidate = {'schemaVersion': 1, 'profiles': {}, 'slots': {},
                      'ui': {'language': 'id'}, 'memory': checked['memory']}
@@ -194,6 +198,8 @@ def apply_form(step, values, document, records):
         not {'slots', 'profiles', 'secrets'}.isdisjoint(values)
         or (values.get('preferences', {}).get('visionCommentaryEnabled', False)
             and not document.get('preferences', {}).get('visionCommentaryEnabled', False)))
+    if 'personality' in values:
+        document['personality'] = deepcopy(values['personality'])
     for section in ('ui', 'preferences', 'images', 'memory', 'vision'):
         if section in values:
             current = deepcopy(document.get(section, {}))

@@ -391,6 +391,43 @@ def validate_images(value):
             invalid()
 
 
+PERSONALITY_MODES = ("default", "structured", "custom")
+_PERSONALITY_LIMITS = {
+    "characterName": 64,
+    "userNickname": 64,
+    "relationship": 256,
+    "description": 1500,
+    "speakingStyle": 1000,
+    "interests": 500,
+    "customInstructions": 1500,
+    "customSystemPrompt": 8000,
+    "customSurfacePrompt": 2000,
+}
+PERSONALITY_FIELDS = ("mode", *_PERSONALITY_LIMITS)
+_MULTILINE_PERSONALITY_FIELDS = {
+    "description", "speakingStyle", "customInstructions", "customSystemPrompt", "customSurfacePrompt",
+}
+
+
+def validate_personality(value):
+    object_fields(value, PERSONALITY_FIELDS)
+    mode = value.get("mode", "default")
+    if mode not in PERSONALITY_MODES:
+        invalid()
+    result = {"mode": mode}
+    for key, limit in _PERSONALITY_LIMITS.items():
+        if key in value:
+            field = value[key]
+            # Preserve the editor's paragraph breaks. Apply the normal public-text
+            # restrictions across lines, including path and credential checks.
+            if key in _MULTILINE_PERSONALITY_FIELDS and isinstance(field, str):
+                text(field.replace("\r\n", "  ").replace("\n", " "), limit)
+            else:
+                text(field, limit)
+            result[key] = field
+    return result
+
+
 def validate_preferences(value):
     _booleans(value, PREFERENCE_FIELDS)
 
@@ -432,7 +469,9 @@ def empty_settings():
 
 def validate_document(value, *, persisted=False):
     bounded(value)
-    object_fields(value, ("schemaVersion", "profiles", "slots", "ui", "images", "memory", "preferences", "vision") + (("version",) if persisted else ()))
+    object_fields(value, ("schemaVersion", "profiles", "slots", "ui", "images", "memory",
+                          "preferences", "vision", "personality")
+                  + (("version",) if persisted else ()))
     if type(value.get("schemaVersion")) is not int or value["schemaVersion"] != 1:
         invalid()
     if persisted:
@@ -459,6 +498,8 @@ def validate_document(value, *, persisted=False):
         validate_preferences(value["preferences"])
     if "vision" in value:
         validate_vision(value["vision"])
+    if "personality" in value:
+        validate_personality(value["personality"])
     if "memory" in value:
         memory = object_fields(value["memory"], ("managedEmbedding", "embeddingDevice"))
         if "managedEmbedding" in memory and type(memory["managedEmbedding"]) is not bool:
