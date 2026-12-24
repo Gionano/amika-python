@@ -190,6 +190,9 @@ class SettingsRuntime:
         if operation == 'complete_start':
             return await self._file(self.service.complete_start, version, avatar)
         document, resolver = await self._file(self._start_inputs, version, avatar)
+        if self._registry_factory is None:
+            from amika.providers.registry import configured_slot_available
+            return await self._file(configured_slot_available, document, resolver, 'llm')
         registry = await self._open_registry(document, resolver)
         try:
             return registry.get('llm') is not None

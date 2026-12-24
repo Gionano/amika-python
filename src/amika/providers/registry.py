@@ -24,15 +24,16 @@ ADAPTERS = {"openaiCompatible": OpenAiCompatible, "anthropicNative": AnthropicNa
             "fishAudio": FishAudio, "elevenLabs": ElevenLabs, "localEmbedding": LocalEmbedding}
 
 
-class ProviderRegistry:
-    def __init__(self, document, credential_resolver, *, client=None, ws_connect=None):
+class _ProviderSlots:
+    """Validate and resolve the same adapter configuration with or without I/O."""
+
+    def __init__(self, document, credential_resolver):
         try:
             self._document = validate_document(document, persisted="version" in document)
         except (SettingsError, TypeError):
             raise ProviderError("BAD_REQUEST") from None
         self._resolver = credential_resolver
-        self._transport = HttpTransport(client)
-        self._ws_connect = ws_connect
+        self._transport = self._ws_connect = None
         self._instances = {}
         self._problems = {}
 
@@ -82,15 +83,30 @@ class ProviderRegistry:
                 self._problems[slot] = error.code
         return self._instances.get(slot)
 
+
+def configured_slot_available(document, credential_resolver, slot):
+    """Check local prerequisites without opening a network client or exposing an adapter."""
+    return _ProviderSlots(document, credential_resolver).get(slot) is not None
+
+
+class ProviderRegistry(_ProviderSlots):
+    def __init__(self, document, credential_resolver, *, client=None, ws_connect=None):
+        super().__init__(document, credential_resolver)
+        self._transport = HttpTransport(client)
+        self._ws_connect = ws_connect
+
     def status(self, slot):
         provider = self.get(slot)
         return {"available": provider is not None, "code": None if provider else self._problems.get(slot, "UNCONFIGURED")}
 
     def reply_options(self):
-        """Inspect configured voice capability without making a TTS request."""
+        """Inspect configured voice capability and personality without making a TTS request."""
         provider = self.get('tts')
-        return {'tts_available': provider is not None,
-            'tts_params': provider.params_snapshot if provider is not None else {}}
+        options = {'tts_available': provider is not None,
+                   'tts_params': provider.params_snapshot if provider is not None else {}}
+        if 'personality' in self._document:
+            options['personality'] = deepcopy(self._document['personality'])
+        return options
 
     async def test_slot(self, slot="llm"):
         """Explicit user-triggered bounded request; never runs during discovery."""

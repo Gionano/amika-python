@@ -9,7 +9,7 @@ import json
 from amika.core.messages import freeze
 from amika.providers import ProviderError
 from amika.vision.visual_context import normalize_visual_context
-from .prompts import SURFACE_SYSTEM_PROMPT, WAIFU_SYSTEM_PROMPT, reply_messages
+from .prompts import WAIFU_SYSTEM_PROMPT, reply_messages, resolve_personality_prompts
 from .reply_parser import normalize_register, take_sentence, utf16_clip
 from .reply_stream import ReplyStream
 from .reply_text import resolve_tts_params
@@ -99,7 +99,9 @@ async def generate_conversation(history, user_message, *, registry, cancel_event
     """Emit bounded immutable parts in one turn; never fabricate playback evidence."""
     check_cancel(cancel_event)
     vision = normalize_visual_context(vision)
-    options = registry.reply_options() if hasattr(registry, 'reply_options') else {}
+    raw_options = registry.reply_options() if hasattr(registry, 'reply_options') else {}
+    surface_prompt, deep_prompt = resolve_personality_prompts(raw_options.get('personality'))
+    options = {key: raw_options[key] for key in ('tts_available', 'tts_params') if key in raw_options}
     params = resolve_tts_params(options.get('tts_params'))
     state = {'full': '', 'emotion': 'netral', 'has_sentence': False, 'last_pause': 0,
         'surface_text': '', 'surface_mode': None, 'surface_status': 'ok', 'reflection': None}
@@ -211,7 +213,7 @@ async def generate_conversation(history, user_message, *, registry, cancel_event
     if not skip_surface and user_message is not None and registry.get('surface') is not None:
         try:
             async with aclosing(run_stage('surface', role='surface', max_tokens=256,
-                    system_prompt=SURFACE_SYSTEM_PROMPT, instruction=SURFACE_PROMPT,
+                    system_prompt=surface_prompt, instruction=SURFACE_PROMPT,
                     strict_cleanup=strict_cleanup)) as stream:
                 async for event in stream:
                     yield event
@@ -237,7 +239,7 @@ async def generate_conversation(history, user_message, *, registry, cancel_event
             'Already-spoken reaction and private direction (context): ' + context,
             *([internal_instruction] if type(internal_instruction) is str and internal_instruction else [])])
         try:
-            async with aclosing(run_stage('deep', role='llm', instruction=instruction,
+            async with aclosing(run_stage('deep', role='llm', system_prompt=deep_prompt, instruction=instruction,
                     continuation_text=state['surface_text'], strict_cleanup=strict_cleanup)) as stream:
                 async for event in stream:
                     yield event

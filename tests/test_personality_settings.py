@@ -1,7 +1,13 @@
 import pytest
 
+from amika.conversation.prompts import (
+    SURFACE_SYSTEM_PROMPT,
+    WAIFU_SYSTEM_PROMPT,
+    resolve_personality_prompts,
+)
 from amika.settings.forms import apply_form, validate_form
 from amika.core.paths import AppPaths
+from amika.providers.registry import ProviderRegistry
 from amika.settings.service import SettingsService
 from amika.settings.schema import SettingsError, empty_settings, validate_document, validate_personality
 
@@ -58,6 +64,9 @@ def test_multiline_editor_round_trips_through_settings(tmp_path, mode, field):
     service.save_form("personality", {"personality": personality}, 0)
     document = service.read()
     assert document["personality"] == personality
+    registry = ProviderRegistry(document, None)
+    registry.reply_options()["personality"].clear()
+    assert registry.reply_options()["personality"] == personality
     reset = service.save_form("personality", {"personality": {"mode": "default"}}, 1)
     assert reset["personality"] == {"mode": "default"}
 
@@ -69,6 +78,55 @@ def test_multiline_editor_round_trips_through_settings(tmp_path, mode, field):
 def test_multiline_personality_keeps_text_restrictions(key, value):
     with pytest.raises(SettingsError):
         validate_personality({"mode": "custom", key: value})
+
+
+def test_advanced_prompt_override_keeps_vision_and_emotion_rules_in_both_stages():
+    surface, deep = resolve_personality_prompts({
+        "mode": "custom", "customSystemPrompt": "Deep custom.",
+        "customSurfacePrompt": "Quick custom.",
+    })
+    assert surface.startswith("Quick custom.") and "Deep custom." not in surface
+    assert deep.startswith("Deep custom.") and "Quick custom." not in deep
+    for prompt in (surface, deep):
+        for rule in ("minor", "KAMERA_MATI", "LAYAR_MATI", "KAMERA_DAN_LAYAR_MATI",
+                     "terkejut", "netral", "penasaran"):
+            assert rule in prompt
+
+
+def test_default_mode_returns_exact_built_in_prompts():
+    assert resolve_personality_prompts(None) == (SURFACE_SYSTEM_PROMPT, WAIFU_SYSTEM_PROMPT)
+    assert resolve_personality_prompts({"mode": "default"}) == (SURFACE_SYSTEM_PROMPT, WAIFU_SYSTEM_PROMPT)
+    assert resolve_personality_prompts({"mode": "structured"}) == (SURFACE_SYSTEM_PROMPT, WAIFU_SYSTEM_PROMPT)
+    assert resolve_personality_prompts({"mode": "custom"}) == (SURFACE_SYSTEM_PROMPT, WAIFU_SYSTEM_PROMPT)
+
+
+def test_structured_personality_applies_fields_and_preserves_json_protocol():
+    surface, deep = resolve_personality_prompts({
+        "mode": "structured",
+        "characterName": "Luna",
+        "userNickname": "Kapten",
+        "relationship": "Co-pilot and close friend",
+        "description": "Curious and calm.",
+        "speakingStyle": "Relaxed Indonesian.",
+        "interests": "Astronomy",
+        "customInstructions": "Avoid cliches.",
+    })
+    assert "Luna" in surface and "Luna" in deep
+    assert "Kapten" in deep and "Astronomy" in deep
+    assert "Return exactly one valid JSON object" in deep
+    assert "surface stage protocol" in surface.lower()
+    assert "minor" in deep.lower()
+
+
+def test_custom_mode_uses_custom_prompt_and_keeps_protocol_and_safety():
+    surface, deep = resolve_personality_prompts({
+        "mode": "custom",
+        "customSystemPrompt": "You are Kora, a witty studio engineer.",
+    })
+    assert deep.startswith("You are Kora, a witty studio engineer.")
+    assert "Kora" in surface
+    assert "Return exactly one valid JSON object" in deep
+    assert "LAYAR_MATI" in deep
 
 
 def test_apply_form_saves_and_resets_personality_without_touching_secrets():
@@ -83,3 +141,55 @@ def test_apply_form_saves_and_resets_personality_without_touching_secrets():
     reset_vals = validate_form("personality", {"personality": {"mode": "default"}})
     restored, _ = apply_form("personality", reset_vals, updated, {})
     assert restored["personality"] == {"mode": "default"}
+
+
+@pytest.mark.parametrize('mode', ['say', 'say+think'])
+def test_generate_conversation_propagates_personality_to_surface_and_deep(mode):
+    import asyncio
+    from amika.conversation.coordinator import generate_conversation
+
+    seen = []
+
+    class FakeProvider:
+        def __init__(self, role):
+            self.role = role
+
+        async def stream(self, request):
+            seen.append((self.role, request["messages"][0]["content"]))
+            if self.role == "surface":
+                yield {"type": "text", "delta": '{"status":"ok","mode":"' + mode + '","segments":[{"register":"casual","emotion":"senang","text":"Sebentar ya."}]}'}
+            else:
+                yield {"type": "text", "delta": '{"segments":[{"register":"casual","emotion":"sayang","text":"Ini jawabannya."}]}'}
+            yield {"type": "done"}
+
+    class FakeRegistry:
+        def __init__(self):
+            self._p = {"surface": FakeProvider("surface"), "llm": FakeProvider("llm")}
+
+        def get(self, role):
+            return self._p.get(role)
+
+        def reply_options(self):
+            return {
+                "tts_available": False,
+                "tts_params": {},
+                "personality": {
+                    "mode": "structured",
+                    "characterName": "Sora",
+                    "userNickname": "Kapten",
+                    "speakingStyle": "Singkat dan ceria.",
+                    "interests": "Astronomy",
+                    "customInstructions": "Avoid cliches.",
+                },
+            }
+
+    async def collect():
+        return [ev async for ev in generate_conversation([], "halo", registry=FakeRegistry())]
+
+    events = asyncio.run(collect())
+    assert any(ev["type"] == "conversation_done" for ev in events)
+    assert len(seen) == (1 if mode == 'say' else 2)
+    assert seen[0][0] == "surface" and "Sora" in seen[0][1] and "Kapten" in seen[0][1]
+    assert all('Astronomy' in prompt and 'Avoid cliches.' in prompt for _, prompt in seen)
+    if mode == 'say+think':
+        assert seen[1][0] == "llm" and "Sora" in seen[1][1] and "Return exactly one valid JSON object" in seen[1][1]

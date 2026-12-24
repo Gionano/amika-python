@@ -540,6 +540,21 @@ def test_launcher_shows_setup_at_first_incomplete_step(launch_setup, qt_applicat
     )
 
 
+def test_launcher_checks_saved_chat_before_avatar_without_http_client(
+        launch_setup, qt_application, monkeypatch):
+    opened = []
+
+    def unexpected_transport(*args, **kwargs):
+        opened.append(True)
+        raise AssertionError('Checking local prerequisites must not open a transport')
+
+    monkeypatch.setattr('amika.providers.registry.HttpTransport', unexpected_transport)
+    wizard, presented = launch_setup(STEP_NAMES[:-1], vision_commentary=True)
+    await_launch(qt_application, lambda: wizard.avatar_runtime.work_pending or presented)
+    assert not opened and not presented
+    assert [op for op, *_ in wizard.avatar_runtime.calls] == ['load', 'validate']
+
+
 def await_scene_chat(wizard, presented, qt_application):
     runtime = wizard.avatar_runtime
     await_launch(qt_application, lambda: runtime.work_pending or presented)
