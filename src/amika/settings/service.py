@@ -118,6 +118,22 @@ class SettingsService:
                 self.transaction.commit_locked(settings_contents, self.secrets.encode(records))
             return deepcopy(document)
 
+    def set_engine_storage_dir(self, path, expected_version):
+        """Update only the engine location after an explicit user choice."""
+        from amika.setup.engine_storage import validate_engine_storage_path
+
+        try:
+            selected = validate_engine_storage_path(path) if path is not None else self.paths.root
+        except ValueError:
+            raise SettingsError() from None
+
+        def change(document, records):
+            folder = None if selected == self.paths.root else str(selected)
+            document.setdefault('engines', {})['storageDir'] = folder
+            return document, records
+
+        return self._commit(expected_version, change)
+
     def set_language(self, language, expected_version):
         if language not in ("id", "en"):
             raise SettingsError()

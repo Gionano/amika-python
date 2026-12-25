@@ -428,6 +428,20 @@ def validate_personality(value):
     return result
 
 
+def validate_engines(value):
+    from amika.setup.engine_storage import parse_engine_storage_path
+
+    object_fields(value, ('storageDir',))
+    if (folder := value.get('storageDir')) is not None:
+        try:
+            parse_engine_storage_path(folder)
+        except ValueError:
+            invalid()
+        if looks_like_secret(folder):
+            invalid()
+    return deepcopy(value)
+
+
 def validate_preferences(value):
     _booleans(value, PREFERENCE_FIELDS)
 
@@ -470,7 +484,7 @@ def empty_settings():
 def validate_document(value, *, persisted=False):
     bounded(value)
     object_fields(value, ("schemaVersion", "profiles", "slots", "ui", "images", "memory",
-                          "preferences", "vision", "personality")
+                          "preferences", "vision", "personality", "engines")
                   + (("version",) if persisted else ()))
     if type(value.get("schemaVersion")) is not int or value["schemaVersion"] != 1:
         invalid()
@@ -500,6 +514,8 @@ def validate_document(value, *, persisted=False):
         validate_vision(value["vision"])
     if "personality" in value:
         validate_personality(value["personality"])
+    if "engines" in value:
+        validate_engines(value["engines"])
     if "memory" in value:
         memory = object_fields(value["memory"], ("managedEmbedding", "embeddingDevice"))
         if "managedEmbedding" in memory and type(memory["managedEmbedding"]) is not bool:
