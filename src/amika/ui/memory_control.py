@@ -23,12 +23,13 @@ def _runtime(paths, registry_factory, document):
         from amika.setup.engine_install import EngineInstaller
         from amika.setup.engine_manifest import load_default_manifest
         from amika.setup.engine_store import EngineInstallStore
+        from amika.setup.engine_storage import resolve_engine_storage_root
 
         manifest = load_default_manifest()
         variant = {'cpu': 'cpu', 'cuda': 'cu128'}.get(device)
         if not any(item.engine == 'bge' and variant in (None, item.variant) for item in manifest.contracts):
             return None
-        store = EngineInstallStore(paths.root)
+        store = EngineInstallStore(resolve_engine_storage_root(paths.root))
         plan = store.selected_plan('bge', manifest=manifest, cancel=cancel)
         if plan is not None and variant in (None, plan.variant):
             return EngineInstaller(store).start_bge_installation(plan, manifest=manifest, cancel=cancel)

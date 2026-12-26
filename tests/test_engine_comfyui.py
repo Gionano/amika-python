@@ -227,7 +227,9 @@ def test_managed_pap_provider_adopts_owned_url_and_releases_after_restart(tmp_pa
             await provider.generate(None)
         provider.workflow, provider.resolved = {}, {}
         await provider.prepare()
+        assert provider.reason == 'READY'
         await provider.release()
+        assert provider.reason == 'ENGINE_SETUP_REQUIRED'
         assert not services[0].running
         await provider.prepare()
         await provider.release()

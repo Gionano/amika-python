@@ -14,6 +14,7 @@ from amika.memory.store import (_Information, _NativeHandle, _api, _contents, _d
                                _plain, _tree)
 from amika.providers.errors import ProviderCleanupError, ProviderError
 from amika.providers.owned_loopback import OwnedLoopbackTransport
+from amika.setup.engine_storage import resolve_engine_storage_root
 from ..contracts import PapError
 from ..image_provider import HttpImageProvider, seconds
 from ..storage import MAX_IMAGE, inspect_image, read_selected
@@ -138,7 +139,7 @@ class ManagedSdAdmission:
     def acquire(self, cancel):
         from amika.setup.engine_manifest import load_default_manifest
         from amika.setup.engine_store import EngineInstallStore
-        store = (self.store_factory or EngineInstallStore)(self.data_root)
+        store = (self.store_factory or EngineInstallStore)(resolve_engine_storage_root(self.data_root))
         if self.plan_loader is None:
             manifest = (self.manifest_loader or load_default_manifest)()
             plan = store.selected_plan('sdcpp', variant=None if self.variant == 'auto' else self.variant,
@@ -314,7 +315,7 @@ class ComfyUiManagedProvider(ComfyUiProvider):
     """Use the normal PAP workflow with an admitted local engine and owned HTTP."""
 
     name = 'comfyui-managed'
-    reason = 'COMFYUI_DEPENDENCY_CATALOG_REQUIRED'
+    reason = 'ENGINE_SETUP_REQUIRED'
 
     def __init__(self, config, *, data_root=None, manifest_loader=None, **kwargs):
         super().__init__(config, base_url='http://127.0.0.1:1', **kwargs)
@@ -340,7 +341,7 @@ class ComfyUiManagedProvider(ComfyUiProvider):
         from amika.setup.engine_store import EngineInstallStore
 
         manifest = (self.manifest_loader or load_default_manifest)()
-        store = EngineInstallStore(self.data_root)
+        store = EngineInstallStore(resolve_engine_storage_root(self.data_root))
         plan = store.selected_plan('comfyui', manifest=manifest, cancel=self._launch_cancel)
         if plan is None or not plan.ready:
             raise PapError('UNAVAILABLE')
@@ -360,6 +361,7 @@ class ComfyUiManagedProvider(ComfyUiProvider):
         self._transport = OwnedLoopbackTransport(self._service, self._service.port)
 
     async def prepare(self, cancel_event=None):
+        self.reason = 'ENGINE_SETUP_REQUIRED'
         if cancel_event is not None and cancel_event.is_set():
             raise PapError('CANCELLED')
         if self.data_root is None:
@@ -379,7 +381,9 @@ class ComfyUiManagedProvider(ComfyUiProvider):
             except BaseException:
                 self._launch_cancel.set()
                 raise
-        return await super().prepare(cancel_event)
+        prepared = await super().prepare(cancel_event)
+        self.reason = 'READY'
+        return prepared
 
     async def _request(self, *args, **kwargs):
         if self._service is None or not self._service.running:
@@ -418,6 +422,7 @@ class ComfyUiManagedProvider(ComfyUiProvider):
             await self._stop_service()
 
     async def _stop_service(self):
+        self.reason = 'ENGINE_SETUP_REQUIRED'
         if self._service is not None:
             try:
                 closed = await self._perform(asyncio.to_thread(self._service.close),

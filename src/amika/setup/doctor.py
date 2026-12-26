@@ -13,6 +13,7 @@ from amika.setup.engine_manifest import (
     ENGINES, EngineManifest, EngineManifestError, load_default_manifest, read_manifest,
 )
 from amika.setup.engine_plan import EnginePlanError, build_engine_plan
+from amika.setup.engine_storage import resolve_engine_storage_root
 
 
 def _sha256_file(path: Path) -> str:
@@ -141,8 +142,14 @@ def run_setup_doctor(
             manifest = read_manifest(manifest_path) if manifest_path is not None else load_default_manifest()
         except (EngineManifestError, OSError) as exc:
             manifest_error = getattr(exc, "code", "MANIFEST_UNREADABLE")
-    hw = probe_hardware(root) if hardware is None else hardware
-    engines_root = root / ".engines"
+    try:
+        storage = resolve_engine_storage_root(root)
+    except ValueError:
+        return {"offline": True, "writes_performed": False, "ok": False,
+                "manifest_valid": manifest is not None, "manifest_error": manifest_error,
+                "storage_error": "UNSAFE_PATH", "engines": {}, "duplicate_model_candidates": []}
+    hw = probe_hardware(storage) if hardware is None else hardware
+    engines_root = storage / ".engines"
     target_engines = (engine,) if engine is not None else ENGINES
     engine_reports = {}
     for name in target_engines:

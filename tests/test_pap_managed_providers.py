@@ -162,10 +162,10 @@ def test_constructor_does_not_read_installations_or_start_processes(tmp_path):
     assert not (tmp_path / 'not-created').exists()
 
 
-def test_managed_comfyui_is_explicit_dependency_gate_and_never_launches():
+def test_managed_comfyui_requires_setup_and_never_launches_without_data_root():
     async def scenario():
         provider = ComfyUiManagedProvider({})
-        assert provider.reason == 'COMFYUI_DEPENDENCY_CATALOG_REQUIRED'
+        assert provider.reason == 'ENGINE_SETUP_REQUIRED'
         with pytest.raises(PapError, match='unavailable'):
             await provider.prepare()
         await provider.release()

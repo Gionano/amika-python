@@ -30,7 +30,9 @@ def until(predicate, window, app, timeout=4):
             return
         if time.monotonic() >= deadline:
             raise AssertionError('Native photo chat fixture did not settle')
-        QTest.qWait(3)
+        # processEvents above pumps Qt. Yield the GIL for the Python worker,
+        # especially while it imports the optional photo adapters on first use.
+        time.sleep(.003)
 
 
 class MemorySpy:

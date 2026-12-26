@@ -326,7 +326,8 @@ def test_native_writer_lock_reopens_after_abrupt_child_exit(tmp_path):
 
 
 @pytest.mark.parametrize('scenario, expected', [
-    ('saved', 'ready'), ('lost', 'failed'), ('cancelled', 'cancelled'),
+    ('saved', 'ready'), ('changed_folder', 'ready'), ('legacy_folder', 'ready'),
+    ('lost', 'failed'), ('cancelled', 'cancelled'),
     ('foreign', 'uncertain'), ('replaced', 'uncertain'), ('partial', 'uncertain'),
     ('published_live', 'uncertain'), ('published_dead', 'ready'), ('published_unknown', 'uncertain'),
 ])
@@ -338,7 +339,16 @@ def test_managed_restart_reads_only_dead_bound_work_without_relaunch(tmp_path, m
     from amika.pap.provider_resolver import ProviderResolver
     from amika.pap.providers.managed import ComfyUiManagedProvider
 
-    work = tmp_path / '.engines' / 'cu' / ('a' * 32)
+    storage = tmp_path
+    if scenario in ('saved', 'changed_folder', 'legacy_folder'):
+        from amika.core.paths import AppPaths
+        from amika.settings.service import SettingsService
+
+        settings = SettingsService(AppPaths(tmp_path))
+        if scenario != 'legacy_folder':
+            storage = tmp_path / 'custom-models'
+            settings.set_engine_storage_dir(str(storage), 0)
+    work = storage / '.engines' / 'cu' / ('a' * 32)
     output = work / 'output'
     output.mkdir(parents=True)
     service = SimpleNamespace(work=work, process=SimpleNamespace(identity=lambda: SimpleNamespace(
@@ -375,8 +385,15 @@ def test_managed_restart_reads_only_dead_bound_work_without_relaunch(tmp_path, m
     if scenario == 'replaced':
         output.rename(work / 'moved')
         output.mkdir()
-    if scenario in ('saved', 'cancelled', 'foreign', 'replaced', 'partial'):
+    if scenario in ('saved', 'changed_folder', 'legacy_folder', 'cancelled', 'foreign', 'replaced', 'partial'):
         (output / (prefix + '_00001_.png')).write_bytes(data[:-4] if scenario == 'partial' else data)
+    if scenario in ('changed_folder', 'legacy_folder'):
+        if scenario == 'legacy_folder':
+            identity.pop('storageSha256', None)
+        assert str(storage) not in json.dumps(identity)
+        settings.set_engine_storage_dir(str(tmp_path / 'elsewhere'), settings.read()['version'])
+        assert managed_recovery.recover_managed_output(tmp_path, identity, False) is None
+        settings.set_engine_storage_dir(str(storage), settings.read()['version'])
     job_id = 'managed_job'
     job = {'id': job_id, 'state': 'generating', 'started': True, 'provider': 'comfyui-managed',
            'error': None, 'submission': {**identity, 'promptId': 'accepted'}}

@@ -2,6 +2,8 @@
 
 from hashlib import sha256
 import json
+import os
+from pathlib import Path
 import re
 from struct import unpack_from
 from zlib import crc32
@@ -22,7 +24,9 @@ def valid_managed_identity(value):
     directory = value.get('outputIdentity')
     digest = value.get('graphSha256')
     fields = _FIELDS | {'prefix', 'seed'}
-    return (set(value) in (fields, fields | {'promptId'})
+    return (set(value) - {'promptId', 'storageSha256'} == fields
+            and ('storageSha256' not in value or type(value['storageSha256']) is str
+                 and re.fullmatch(r'[a-f0-9]{64}', value['storageSha256']) is not None)
             and type(value['managedRun']) is str and re.fullmatch(r'[a-f0-9]{32}', value['managedRun'])
             and type(value['processId']) is int and 0 < value['processId'] < 2**32
             and type(value['processCreated']) is int and 0 < value['processCreated'] < 2**64
@@ -53,9 +57,22 @@ def _graph_digest(graph):
                   .encode('utf-8')).hexdigest()
 
 
+def _managed_work_root(root):
+    from amika.setup.engine_storage import resolve_engine_storage_root
+
+    try:
+        return resolve_engine_storage_root(root) / '.engines' / 'cu'
+    except ValueError:
+        raise PapError('STORAGE') from None
+
+
+def _storage_identity(work_root):
+    return sha256(os.path.normcase(str(work_root)).encode('utf-8')).hexdigest()
+
+
 def capture_managed_identity(root, service, workflow, save, prefix, seed):
     work = service.work
-    if (work.parent != root / '.engines' / 'cu' or not re.fullmatch(r'[a-f0-9]{32}', work.name)):
+    if work.parent != _managed_work_root(root) or not re.fullmatch(r'[a-f0-9]{32}', work.name):
         raise PapError('STORAGE')
     owner = service.process.identity()
     output = work / 'output'
@@ -64,6 +81,7 @@ def capture_managed_identity(root, service, workflow, save, prefix, seed):
     standard = (workflow[save['id']]['class_type'] == 'SaveImage'
                 and save['fields']['filenamePrefix'] == 'filename_prefix')
     return {'managedRun': work.name, 'processId': owner.pid, 'processCreated': owner.created,
+            'storageSha256': _storage_identity(work.parent),
             'outputIdentity': directory, 'graphSha256': _graph_digest(workflow) if standard else None,
             'prefix': prefix, 'seed': seed}
 
@@ -100,7 +118,13 @@ def recover_managed_output(root, identity, discard):
         return 'cancelled'
     if identity['graphSha256'] is None:
         return 'failed'
-    output = root / '.engines' / 'cu' / identity['managedRun'] / 'output'
+    work_root = _managed_work_root(root)
+    # Legacy submissions always used the data folder. A changed folder is retryable,
+    # never permission to read an arbitrary path from the saved job.
+    original = identity.get('storageSha256') or _storage_identity(Path(root) / '.engines' / 'cu')
+    if _storage_identity(work_root) != original:
+        return None
+    output = work_root / identity['managedRun'] / 'output'
     with _errors():
         try:
             with _tree(output):
