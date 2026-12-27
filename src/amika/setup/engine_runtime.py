@@ -1,13 +1,15 @@
 """Worker-owned optional-engine review, installation and recovery for native Qt."""
 
+from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 import math
 from pathlib import Path
 from queue import Empty, Full, Queue
 import re
+import shutil
 from threading import Event
 import time
 from urllib.parse import urlsplit
@@ -16,6 +18,8 @@ import uuid
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
 from .engine_manifest import AMIKA_LICENSE_RESOURCE
+from .engine_storage import (parse_engine_storage_path, read_configured_storage_dir,
+                             validate_engine_storage_path)
 
 
 _RETAINED = {}
@@ -29,7 +33,7 @@ _CODES = {'OK', 'FAILED', 'CANCELLED', 'TIMEOUT', 'CLOSED', 'BUSY', 'INVALID_REQ
           'PLAN_BLOCKED', 'HASH_MISMATCH', 'SIZE_MISMATCH', 'INVALID_RECEIPT',
           'NOT_INSTALLED', 'UNSAFE_PATH', 'INSTALL_BUSY', 'INSUFFICIENT_DISK',
           'LOCK_BUSY', 'LOCK_UNKNOWN', 'LOCAL_MODELS_REQUIRED', 'LOCAL_MODEL_MISMATCH',
-          'LOCAL_MODELS_UNAVAILABLE'}
+          'LOCAL_MODELS_UNAVAILABLE', 'DOWNLOAD_INTERRUPTED', 'RESUME_REJECTED', 'CACHE_CHANGED'}
 _ENGINES = {'comfyui', 'sdcpp', 'bge'}
 _VARIANTS = {'auto', 'cuda12', 'vulkan', 'cpu', 'cu128'}
 _ENGINE_VARIANTS = {'comfyui': {'auto'}, 'sdcpp': {'auto', 'cuda12', 'vulkan'},
@@ -50,6 +54,12 @@ def _code(error):
     candidate = getattr(error, 'code', 'FAILED')
     aliases = {'cleanup_pending': 'CLEANUP', 'deadline': 'TIMEOUT',
                'download_deadline': 'TIMEOUT',
+               'download_checksum': 'HASH_MISMATCH', 'download_changed': 'HASH_MISMATCH',
+               'partial_changed': 'HASH_MISMATCH', 'download_publication_changed': 'HASH_MISMATCH',
+               'cached_download_changed': 'CACHE_CHANGED', 'download_size': 'SIZE_MISMATCH',
+               'download_content_length': 'SIZE_MISMATCH', 'download_http': 'DOWNLOAD_INTERRUPTED',
+               'download_resume_rejected': 'RESUME_REJECTED', 'download_etag_changed': 'RESUME_REJECTED',
+               'download_content_range': 'RESUME_REJECTED',
                'catalog_changed': 'STALE_PLAN', 'pending_plan_changed': 'STALE_PLAN',
                'insufficient_current_disk': 'INSUFFICIENT_DISK'}
     if isinstance(candidate, str) and candidate.lower() in aliases:
@@ -67,8 +77,8 @@ def _owners(error):
             continue
         seen.add(id(current))
         candidates = [getattr(current, 'owner', None)]
-        for field in ('owners', 'retained_owners'):
-            value = getattr(current, field, ())
+        for attribute in ('owners', 'retained_owners'):
+            value = getattr(current, attribute, ())
             if isinstance(value, (tuple, list)):
                 candidates.extend(value[:1024])
         for owner in candidates:
@@ -127,7 +137,7 @@ def _hardware_snapshot(hardware):
 
 
 def plan_snapshot(plan, *, review_hardware=None, review_blockers=None, restored=None,
-                  bundled_terms=None, local_credit_bytes=None):
+                  bundled_terms=None, local_credit_bytes=None, installation_state=None):
     """Project validated metadata; download URLs and arbitrary worker logs stay private."""
     digest = _digest(_get(plan, 'digest'))
     engine = _get(plan, 'engine')
@@ -208,6 +218,20 @@ def plan_snapshot(plan, *, review_hardware=None, review_blockers=None, restored=
                 if item['role'] in ('diffusion', 'text_encoder', 'vae')}:
             raise ValueError('Invalid local model selection.')
         result['local_model_ids'] = identities
+    cached = _get(plan, 'cached_component_ids', ())
+    if not isinstance(cached, (tuple, list)) or len(cached) > len(components):
+        raise ValueError('Invalid cached components.')
+    if cached:
+        identities = [_identity(key) for key in cached]
+        if (identities != sorted(set(identities)) or not set(identities).isdisjoint(local_ids)
+                or not set(identities) <= {item['id'] for item in component_values}):
+            raise ValueError('Invalid cache selection.')
+        result['cached_component_ids'] = identities
+    state = installation_state or _get(plan, 'installation_state')
+    if state is not None:
+        if state not in ('pending', 'selected', 'absent'):
+            raise ValueError('Invalid installation state.')
+        result['installation_state'] = state
     credit = _get(plan, 'local_credit_bytes', 0) if local_credit_bytes is None else local_credit_bytes
     _integer(credit)
     if credit:
@@ -241,7 +265,7 @@ def _installation_snapshot(value, plan, operation):
 
 def _progress(value):
     phase = _get(value, 'phase', 'working')
-    allowed = {'working', 'planning', 'downloading', 'verifying', 'extracting',
+    allowed = {'working', 'planning', 'preparing', 'downloading', 'verifying', 'verified', 'extracting',
                'publishing', 'recovering', 'cleanup', 'installed'}
     if phase not in allowed:
         phase = 'working'
@@ -260,6 +284,47 @@ def _progress(value):
     return result
 
 
+class TransferProgress:
+    """Account for every component on the worker, before queued updates coalesce."""
+
+    def __init__(self, plan, clock):
+        self.clock = clock
+        self.sizes = {item.id: item.size_bytes for item in plan.download_components}
+        self.total = plan.download_bytes
+        self.done = {}
+        self.samples = deque(maxlen=128)
+        self.current = None
+
+    def update(self, event):
+        key, phase = event.get('component_id'), event['phase']
+        if phase == 'installed':
+            # Only a terminal, admitted installation snapshot can report success.
+            event['phase'] = 'verifying'
+        if key not in self.sizes and phase == 'downloading':
+            return event
+        if key in self.sizes and phase in ('downloading', 'verifying', 'verified'):
+            offset = event.get('downloaded_bytes', 0)
+            if event.get('total_bytes') == self.sizes[key]:
+                if key != self.current or offset < self.done.get(key, 0):
+                    self.samples.clear()
+                self.current = key
+                self.done[key] = offset
+                if phase == 'downloading':
+                    # A resumed prefix is already on disk and contributes no transfer rate.
+                    now = self.clock()
+                    self.samples.append((now, offset))
+                    while len(self.samples) > 2 and self.samples[1][0] < now - 5:
+                        self.samples.popleft()
+                    elapsed = now - self.samples[0][0]
+                    if elapsed >= .2:
+                        speed = int((offset - self.samples[0][1]) / elapsed)
+                        if speed > 0:
+                            event['bytes_per_second'] = speed
+                            event['eta_seconds'] = math.ceil((self.total - sum(self.done.values())) / speed)
+        event.update(downloaded_bytes=sum(self.done.values()), total_bytes=self.total)
+        return event
+
+
 @dataclass
 class _Backend:
     root: Path
@@ -271,8 +336,51 @@ class _Backend:
     plan: object = None
     install_blockers: tuple = ()
     local_models: dict | None = None
+    storage_root: Path | None = None
+    saved_root: Path | None = None
+    commits: Queue = field(default_factory=lambda: Queue(maxsize=1))
+
+    def select_storage(self):
+        """Resolve and bind the storage choice on the worker before review."""
+        try:
+            saved = read_configured_storage_dir(self.root)
+            self.saved_root = Path(saved) if saved else self.root
+            self.storage_root = validate_engine_storage_path(str(self.storage_root or self.saved_root))
+        except ValueError:
+            raise EngineSettingsRuntimeError('UNSAFE_PATH') from None
+
+    def storage_preview(self):
+        directory = self.storage_root
+        while not directory.exists() and directory.parent != directory:
+            directory = directory.parent
+        usage = shutil.disk_usage(directory)
+        return {'free_bytes': usage.free, 'total_bytes': usage.total}
+
+    def confirm_storage(self, cancelled):
+        """Only a folder confirmation or an admitted install may change settings."""
+        from amika.core.paths import AppPaths
+        from amika.settings.service import SettingsService
+
+        if self.saved_root is None or self.storage_root is None:
+            raise EngineSettingsRuntimeError('PLAN_REQUIRED')
+        current = Path(read_configured_storage_dir(self.root) or self.root)
+        if current != self.saved_root:
+            raise EngineSettingsRuntimeError('STALE_PLAN')
+        if self.storage_root == current:
+            return
+        service = SettingsService(AppPaths(self.root))
+        document = service.read()
+        if Path(document.get('engines', {}).get('storageDir') or self.root) != current:
+            raise EngineSettingsRuntimeError('STALE_PLAN')
+        if cancelled.is_set():
+            raise EngineSettingsRuntimeError('CANCELLED')
+        saved = service.set_engine_storage_dir(str(self.storage_root), document['version'])
+        self.saved_root = self.storage_root
+        self.commits.put_nowait(saved)
 
     def prepare(self, engine, variant, cancelled, local_paths=()):
+        if self.storage_root is None:
+            self.select_storage()
         if self.manifest_loader is None:
             from .engine_manifest import load_default_manifest
             manifest = load_default_manifest()
@@ -282,9 +390,9 @@ class _Backend:
             raise EngineSettingsRuntimeError('CANCELLED')
         if self.hardware_probe is None:
             from .engine_hardware import probe_hardware
-            hardware = probe_hardware(self.root)
+            hardware = probe_hardware(self.storage_root)
         else:
-            hardware = self.hardware_probe(self.root, cancel=cancelled)
+            hardware = self.hardware_probe(self.storage_root, cancel=cancelled)
         if cancelled.is_set():
             raise EngineSettingsRuntimeError('CANCELLED')
         if self.planner is None:
@@ -307,7 +415,10 @@ class _Backend:
                            variant=plan.variant or None, local_model_ids=tuple(sorted(sources)))
             validate_engine_plan(plan)
         fresh, restored, credit = plan, False, 0
-        installer = self.installer()
+        state = 'absent'
+        # Pointer lookups lock and create the store. A new folder has no previous plans.
+        installer = (self.installer() if self.installer_factory is not None
+                     or (self.storage_root / '.engines').is_dir() else None)
         store = getattr(installer, 'store', None)
         if store is not None:
             from .engine_store import EngineInstallError
@@ -321,8 +432,8 @@ class _Backend:
                 except EngineInstallError as error:
                     # Preserve the committed old install while reviewing an upgrade.
                     # An interrupted plan still requires its original catalog.
-                    if (engine in ('bge', 'comfyui') and method == 'selected_plan' and not plan.blockers
-                            and error.code == 'catalog_changed'):
+                    if (method == 'selected_plan' and error.code == 'catalog_changed'
+                            and not plan.blockers):
                         continue
                     raise
                 if candidate is None:
@@ -337,15 +448,29 @@ class _Backend:
                     raise EngineSettingsRuntimeError('LOCAL_MODEL_MISMATCH')
                 options = ({'local_model_ids': candidate.local_model_ids}
                            if candidate.local_model_ids else {})
+                if candidate.cached_component_ids:
+                    options['cached_component_ids'] = candidate.cached_component_ids
                 fresh = planner(manifest, engine=engine, hardware=hardware,
                                 variant=candidate.variant or None, **options)
                 validate_engine_plan(fresh)
                 if fresh.engine != candidate.engine or fresh.variant != candidate.variant:
                     raise EngineSettingsRuntimeError('PROTOCOL')
                 plan, restored = candidate, candidate.digest != fresh.digest
+                state = 'pending' if method == 'pending_plan' else 'selected'
                 if candidate.local_model_ids and 'INSUFFICIENT_DISK' in fresh.blockers:
                     credit = installer.local_model_credit(candidate, cancel=cancelled)
                 break
+            cache_review = getattr(installer, 'reviewed_cache', None)
+            if state == 'absent' and callable(cache_review) and engine != 'bge':
+                cached = cache_review(plan, cancel=cancelled)
+                if cached:
+                    plan = planner(manifest, engine=engine, hardware=hardware,
+                                   variant=plan.variant or None, local_model_ids=plan.local_model_ids,
+                                   cached_component_ids=cached)
+                    validate_engine_plan(plan)
+                    if plan.engine != fresh.engine or plan.variant != fresh.variant:
+                        raise EngineSettingsRuntimeError('PROTOCOL')
+                    fresh = plan
         terms = next((component for component in plan.components
                       if component.url == AMIKA_LICENSE_RESOURCE), None)
         bundled_terms = None
@@ -356,7 +481,8 @@ class _Backend:
         if credit and hardware.free_bytes + credit >= fresh.required_bytes:
             blockers = tuple(code for code in blockers if code != 'INSUFFICIENT_DISK')
         wire = plan_snapshot(plan, review_hardware=hardware, review_blockers=blockers,
-                             restored=restored, bundled_terms=bundled_terms, local_credit_bytes=credit)
+                             restored=restored, bundled_terms=bundled_terms, local_credit_bytes=credit,
+                             installation_state=state)
         if cancelled.is_set():
             raise EngineSettingsRuntimeError('CANCELLED')
         self.plan = plan
@@ -365,11 +491,15 @@ class _Backend:
         return wire
 
     def installer(self):
+        try:
+            root = validate_engine_storage_path(str(self.storage_root))
+        except ValueError:
+            raise EngineSettingsRuntimeError('UNSAFE_PATH') from None
         if self.installer_factory is not None:
-            return self.installer_factory(self.root)
+            return self.installer_factory(root)
         from .engine_install import EngineInstaller
         from .engine_store import EngineInstallStore
-        return EngineInstaller(EngineInstallStore(self.root))
+        return EngineInstaller(EngineInstallStore(root))
 
     def acceptance(self, payload):
         factory = self.acceptance_factory
@@ -431,8 +561,12 @@ def _run_operation(backend, clock, operation, payload, cancelled, owners, progre
         if cancelled.is_set():
             raise EngineSettingsRuntimeError('CANCELLED')
 
+        transfer = None
+
         def report(value):
             safe = _progress(value)
+            if transfer is not None:
+                safe = transfer.update(safe)
             try:
                 progress.put_nowait(safe)
             except Full:
@@ -445,7 +579,14 @@ def _run_operation(backend, clock, operation, payload, cancelled, owners, progre
                 except Full:
                     pass
 
-        if operation in ('plan', 'recover_review'):
+        if operation in ('plan', 'recover_review', 'storage'):
+            backend.select_storage()
+        if operation == 'storage':
+            value = backend.storage_preview()
+        elif operation == 'save_storage':
+            backend.confirm_storage(cancelled)
+            value = backend.storage_preview()
+        elif operation in ('plan', 'recover_review'):
             if operation == 'recover_review':
                 installer = backend.installer()
                 store = getattr(installer, 'store', None)
@@ -467,13 +608,23 @@ def _run_operation(backend, clock, operation, payload, cancelled, owners, progre
                 raise EngineSettingsRuntimeError('PLAN_BLOCKED')
             installer = backend.installer()
             if operation == 'install':
+                from .engine_plan import admit_plan
+                acceptance = backend.acceptance(payload)
+                admit_plan(plan, acceptance)
+                transfer = TransferProgress(plan, clock)
+                backend.confirm_storage(cancelled)
+                if cancelled.is_set():
+                    raise EngineSettingsRuntimeError('CANCELLED')
                 sources = getattr(backend, 'local_models', None)
                 options = {'local_models': sources} if sources else {}
-                result = installer.install(plan, backend.acceptance(payload), cancel=cancelled,
+                result = installer.install(plan, acceptance, cancel=cancelled,
                                            download_consent=payload['download_consent'], on_progress=report,
                                            **options)
             elif operation == 'inspect':
-                result = installer.inspect(plan)
+                from .engine_install import EngineInstaller
+                report({'phase': 'verifying'})
+                result = (installer.inspect(plan, cancel=cancelled) if isinstance(installer, EngineInstaller)
+                          else installer.inspect(plan))
             elif operation == 'recover':
                 result = installer.recover(plan, cancel=cancelled)
             else:
@@ -489,8 +640,9 @@ class EngineSettingsRuntime(QObject):
     """One retained worker; interrupted publication is explicitly inspected, never replayed."""
 
     event = Signal(object)
+    settings_saved = Signal(object)
 
-    def __init__(self, parent=None, *, root, manifest_loader=None, hardware_probe=None,
+    def __init__(self, parent=None, *, root, storage_root=None, manifest_loader=None, hardware_probe=None,
                  planner=None, installer_factory=None, acceptance_factory=None,
                  executor=None, timeout=None, poll_interval=25, clock=time.monotonic):
         super().__init__(parent)
@@ -514,6 +666,30 @@ class EngineSettingsRuntime(QObject):
         self.timer = QTimer(self)
         self.timer.setInterval(poll_interval)
         self.timer.timeout.connect(self.tick)
+        if storage_root is not None:
+            self.set_storage_root(storage_root)
+
+    @property
+    def storage_root(self):
+        return self._backend.storage_root or self._backend.root
+
+    @property
+    def storage_changed(self):
+        return self._backend.saved_root is not None and self.storage_root != self._backend.saved_root
+
+    def set_storage_root(self, path):
+        """Change the draft only. The worker checks local ancestry before use."""
+        self._gui()
+        if self.closed:
+            raise EngineSettingsRuntimeError('CLOSED')
+        if self.busy:
+            raise EngineSettingsRuntimeError('BUSY')
+        try:
+            selected = self._backend.root if path is None else parse_engine_storage_path(str(path))
+        except ValueError:
+            raise EngineSettingsRuntimeError('INVALID_REQUEST') from None
+        self._backend.storage_root = selected
+        self._backend.plan = self._backend.local_models = self._reviewed_digest = None
 
     def _gui(self):
         if QThread.currentThread() != self.thread():
@@ -532,6 +708,10 @@ class EngineSettingsRuntime(QObject):
         return self._active is not None or bool(self._threads_pending())
 
     @property
+    def active_operation(self):
+        return self._active.operation if self._active is not None else None
+
+    @property
     def reviewed_digest(self):
         return self._reviewed_digest
 
@@ -548,12 +728,14 @@ class EngineSettingsRuntime(QObject):
         if self.closed:
             raise EngineSettingsRuntimeError('CLOSED')
         if type(operation) is not str or operation not in {
-                'plan', 'recover_review', 'install', 'inspect', 'recover', 'cleanup'}:
+                'plan', 'recover_review', 'install', 'inspect', 'recover', 'cleanup',
+                'storage', 'save_storage'}:
             raise EngineSettingsRuntimeError('INVALID_REQUEST')
         fields = {'plan': {'engine', 'variant'}, 'recover_review': {'engine', 'variant'},
                   'install': {'plan_digest',
                   'accepted_license_keys', 'download_consent'},
-                  'inspect': {'plan_digest'}, 'recover': {'plan_digest'}, 'cleanup': set()}
+                  'inspect': {'plan_digest'}, 'recover': {'plan_digest'}, 'cleanup': set(),
+                  'storage': set(), 'save_storage': set()}
         if (set(payload) - ({'local_paths'} if operation == 'plan' else set())) != fields[operation]:
             raise EngineSettingsRuntimeError('INVALID_REQUEST')
         if 'local_paths' in payload:
@@ -567,7 +749,7 @@ class EngineSettingsRuntime(QObject):
                     or type(payload['variant']) is not str or payload['variant'] not in _VARIANTS
                     or payload['variant'] not in _ENGINE_VARIANTS[payload['engine']]):
                 raise EngineSettingsRuntimeError('INVALID_REQUEST')
-        elif operation != 'cleanup':
+        elif operation not in ('cleanup', 'storage', 'save_storage'):
             _digest(payload['plan_digest'])
             if self._reviewed_digest is None:
                 raise EngineSettingsRuntimeError('PLAN_REQUIRED')
@@ -587,7 +769,7 @@ class EngineSettingsRuntime(QObject):
             payload['accepted_license_keys'] = tuple(keys)
         if self._active is not None or self._owners and operation not in ('recover', 'cleanup'):
             raise EngineSettingsRuntimeError('BUSY')
-        if operation in ('plan', 'recover_review'):
+        if operation in ('plan', 'recover_review', 'storage'):
             self._reviewed_digest = None
         return self._start(operation, payload)
 
@@ -643,7 +825,16 @@ class EngineSettingsRuntime(QObject):
             self.tick()
         return not self.busy
 
+    def _publish_commit(self):
+        # One durable change per request. Download progress can be coalesced, this cannot.
+        try:
+            saved = self._backend.commits.get_nowait()
+        except Empty:
+            return
+        self.settings_saved.emit(saved)
+
     def _finish(self, request, outcome):
+        self._publish_commit()
         for cleaned in outcome.cleaned:
             self._owners = [owner for owner in self._owners if owner is not cleaned]
         for owner in outcome.owners:
@@ -670,6 +861,7 @@ class EngineSettingsRuntime(QObject):
         try:
             request = self._active
             if request is not None:
+                self._publish_commit()
                 latest = None
                 for _ in range(32):
                     try:

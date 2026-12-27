@@ -172,14 +172,33 @@ class EngineInstaller:
                                                              disk_probe=store.proof_disk_probe)
         self.disk_probe = disk_probe or _disk_free
 
-    def inspect(self, plan):
+    def inspect(self, plan, *, cancel=None):
         if plan.engine in ("bge", "comfyui"):
             validate_engine_plan(plan)
-            with self.store.locked():
+            with self.store.locked(cancel=cancel):
                 if not plan.ready or not self._is_selected(plan):
                     return None
-                return self.store._receipt(plan)
-        return self.store.inspect(plan)
+                return self.store._receipt(plan, cancel=cancel)
+        return self.store.inspect(plan, cancel=cancel)
+
+    def reviewed_cache(self, plan, *, cancel=None):
+        """Hash existing downloads under the store lock. Never create a cache for review."""
+        directory = self.store.path('downloads')
+        if not directory.is_dir():
+            return ()
+        with self.store.locked(cancel=cancel), _pin_cache(directory):
+            cached = []
+            for component in plan.components:
+                guard(cancel)
+                if component.bundled or component.id in plan.local_model_ids:
+                    continue
+                path = self.store.path(f'downloads/{component.sha256}.blob')
+                if not os.path.lexists(path) or path.lstat().st_size != component.size_bytes:
+                    continue
+                if file_record(path, cancel=cancel) == {
+                        'size_bytes': component.size_bytes, 'sha256': component.sha256}:
+                    cached.append(component.id)
+            return tuple(sorted(cached))
 
     def install(self, plan, acceptance, *, download_consent=False, cancel=None,
                 on_progress=None, local_models=None):
@@ -198,6 +217,13 @@ class EngineInstaller:
         progress = on_progress or (lambda _: None)
         with self.store.locked(cancel=cancel):
             guard(cancel)
+            for component in plan.components:
+                if component.id in plan.cached_component_ids:
+                    progress(EngineProgress('verifying', component.id))
+                    path = self.store.path(f'downloads/{component.sha256}.blob')
+                    if not os.path.lexists(path) or file_record(path, cancel=cancel) != {
+                            'size_bytes': component.size_bytes, 'sha256': component.sha256}:
+                        raise EngineInstallError('cached_download_changed')
             published = {}
             if plan.local_model_ids:
                 published = self._published_local_models(plan, cancel=cancel)
@@ -241,6 +267,9 @@ class EngineInstaller:
                     previous = deepcopy(journal)
                     journal["components"][component.id] = record
                     self.store.write_json(journal_path, journal, replace=True, expected=previous)
+                elif component in plan.download_components:
+                    progress(EngineProgress('verified', component.id, component.size_bytes,
+                                            component.size_bytes))
                 self._configure_extractor(component, plan, journal)
             receipt = self._publish(plan, journal, cancel=cancel, progress=progress)
             guard(cancel)
@@ -322,7 +351,8 @@ class EngineInstaller:
         if not plan.ready:
             raise EngineInstallError("not_installed")
         _bge_contract(plan)
-        if build_engine_plan(manifest, "bge", plan.hardware, variant=plan.variant) != plan:
+        if build_engine_plan(manifest, "bge", plan.hardware, variant=plan.variant,
+                             cached_component_ids=plan.cached_component_ids) != plan:
             raise EngineInstallError("catalog_changed")
         service = None
         try:
@@ -346,7 +376,8 @@ class EngineInstaller:
         if plan.engine != 'comfyui' or not plan.ready:
             raise EngineInstallError('not_installed')
         if build_engine_plan(manifest, 'comfyui', plan.hardware, variant=plan.variant,
-                             local_model_ids=plan.local_model_ids) != plan:
+                             local_model_ids=plan.local_model_ids,
+                             cached_component_ids=plan.cached_component_ids) != plan:
             raise EngineInstallError('catalog_changed')
         service = None
         try:
@@ -406,8 +437,11 @@ class EngineInstaller:
         if component.bundled:
             read_bundled_component(component, cancel=cancel)
             return record
-        progress(EngineProgress("downloading", component.id, 0, component.size_bytes))
-        archive = self.downloader.download(component, cancel=cancel, on_progress=progress)
+        if component.id in plan.cached_component_ids:
+            archive = self.store.path(f'downloads/{component.sha256}.blob')
+        else:
+            progress(EngineProgress('preparing', component.id))
+            archive = self.downloader.download(component, cancel=cancel, on_progress=progress)
         if file_record(archive, cancel=cancel) != {
                 "size_bytes": component.size_bytes, "sha256": component.sha256}:
             raise EngineInstallError("download_changed")

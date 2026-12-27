@@ -143,6 +143,40 @@ def seven_fixture(tmp_path):
     return plan, manifest, store, installer, acceptance, transport, runner
 
 
+@pytest.mark.parametrize('changed', [False, True])
+def test_shared_cache_is_credited_by_hash_then_rechecked_before_install(tmp_path, changed):
+    plan, manifest, store, installer, acceptance, transport = fixture(tmp_path)
+    assert installer.reviewed_cache(plan) == ()
+    assert not store.path('downloads').exists()
+    model = next(c for c in plan.components if c.role == 'vae')
+    cached = store.path(f'downloads/{model.sha256}.blob')
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    cached.write_bytes(b'x' * model.size_bytes)
+    assert installer.reviewed_cache(plan) == ()
+    cached.write_bytes(transport.content[model.url])
+    ids = installer.reviewed_cache(plan)
+    assert ids == (model.id,)
+    credited = build_engine_plan(manifest, 'sdcpp', plan.hardware, 'vulkan', cached_component_ids=ids)
+    assert credited.download_bytes == plan.download_bytes - model.size_bytes
+    assert credited.required_bytes == plan.required_bytes - 2 * model.size_bytes
+    assert credited.digest != plan.digest and model not in credited.download_components
+    assert engine_plan.plan_from_wire(engine_plan.plan_to_wire(credited)) == credited
+    with pytest.raises(EnginePlanError):
+        installer.install(credited, acceptance, download_consent=True)
+    approved = LicenseAcceptance(credited.digest, tuple(item.key for item in credited.licenses))
+    if changed:
+        cached.write_bytes(b'y' * model.size_bytes)
+        with pytest.raises(EngineInstallError) as exc:
+            installer.install(credited, approved, download_consent=True)
+        assert exc.value.code == 'cached_download_changed'
+        assert not transport.requests and store.pending_plan('sdcpp', manifest=manifest) is None
+    else:
+        result = installer.install(credited, approved, download_consent=True)
+        assert installer.inspect(credited) == result
+        assert {url for url, _ in transport.requests} == {c.url for c in credited.download_components}
+        assert store.selected_plan('sdcpp', 'vulkan', manifest=manifest) == credited
+
+
 def test_explicit_install_exact_tree_receipt_selection_and_reuse(tmp_path):
     plan, manifest, store, installer, acceptance, transport = fixture(tmp_path)
     result = installer.install(plan, acceptance, download_consent=True)

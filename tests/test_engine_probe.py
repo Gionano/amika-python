@@ -30,6 +30,8 @@ def test_native_engine_probe_uses_only_explicit_fixtures(tmp_path, monkeypatch):
                         lambda *args, **kwargs: pytest.fail('Native process launch in probe'))
     monkeypatch.setattr('amika.setup.engine_hardware.probe_hardware',
                         lambda *args, **kwargs: pytest.fail('Live hardware probe'))
+    monkeypatch.setattr('amika.setup.engine_install._disk_free',
+                        lambda *_: pytest.fail('Live disk check in synthetic install'))
     monkeypatch.setattr('packaging.markers.default_environment',
                         lambda: pytest.fail('Ambient marker environment queried'))
     data = tmp_path / 'engine-first'

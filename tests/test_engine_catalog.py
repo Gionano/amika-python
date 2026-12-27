@@ -101,10 +101,12 @@ def test_legacy_sd_plan_wire_and_digest_remain_exact_without_contract():
     legacy = asdict(plan)
     legacy.pop('bootstrap_contract')
     legacy.pop('local_model_ids')
+    legacy.pop('cached_component_ids')
     content = dict(legacy)
     content.pop('digest')
     assert plan.digest == canonical_digest(content)
     assert plan_to_wire(plan) == legacy
+    assert 'cached_component_ids' not in plan_to_wire(plan)
     assert plan_from_wire(json.loads(json.dumps(legacy))) == plan
     assert 'bootstrap_contract_digest' not in plan_summary(plan)
 

@@ -1059,7 +1059,8 @@ class EngineInstallStore:
                 from .engine_plan import build_engine_plan
                 current = {component.id: component for component in manifest.components}
                 expected = build_engine_plan(manifest, engine, plan.hardware, variant=plan.variant,
-                                             local_model_ids=plan.local_model_ids)
+                                             local_model_ids=plan.local_model_ids,
+                                             cached_component_ids=plan.cached_component_ids)
                 if (plan.manifest_digest != manifest.digest or expected != plan
                         or any(current.get(component.id) != component for component in plan.components)):
                     raise EngineInstallError("catalog_changed")

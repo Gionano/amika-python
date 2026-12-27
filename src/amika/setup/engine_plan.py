@@ -41,11 +41,17 @@ class EnginePlan:
     digest: str
     bootstrap_contract: "EngineBootstrapContract | None" = None
     local_model_ids: tuple[str, ...] = ()
+    cached_component_ids: tuple[str, ...] = ()
 
     @property
     def ready(self) -> bool:
         """Admission readiness only; installation/launch acceptance is separate."""
         return not self.blockers
+
+    @property
+    def download_components(self):
+        excluded = set(self.local_model_ids) | set(self.cached_component_ids)
+        return tuple(c for c in self.components if not c.bundled and c.id not in excluded)
 
 
 @dataclass(frozen=True)
@@ -142,6 +148,19 @@ def _local_bytes(plan):
     return sum(components[key].size_bytes for key in ids)
 
 
+def _cached_bytes(plan):
+    """Only an exact, named cache entry can replace a transfer and its temporary copy."""
+    ids = plan.cached_component_ids
+    if (type(ids) is not tuple or len(ids) > len(plan.components)
+            or any(type(key) is not str for key in ids) or tuple(sorted(set(ids))) != ids):
+        raise EnginePlanError('INVALID_CACHE_SELECTION')
+    candidates = {c.id: c for c in plan.components
+                  if not c.bundled and c.id not in plan.local_model_ids}
+    if not set(ids) <= candidates.keys():
+        raise EnginePlanError('INVALID_CACHE_SELECTION')
+    return sum(candidates[key].size_bytes for key in ids)
+
+
 def _required_bytes(components):
     # Cache + verified staging + publication overlap, with a fixed free-space reserve.
     # Archive expansion has a separate enforced extractor bound; this estimate is
@@ -172,6 +191,8 @@ def _plan_digest(plan):
         content.pop("bootstrap_contract")
     if not plan.local_model_ids:
         content.pop("local_model_ids")
+    if not plan.cached_component_ids:
+        content.pop('cached_component_ids')
     return canonical_digest(content)
 
 
@@ -204,7 +225,7 @@ def validate_engine_plan(plan: EnginePlan) -> None:
         make_manifest(plan.components, schema_version=4, contracts=(plan.bootstrap_contract,))
     elif plan.components:
         make_manifest(plan.components)
-    local_bytes = _local_bytes(plan)
+    local_bytes = _local_bytes(plan) + _cached_bytes(plan)
     if (plan.licenses != _licenses(plan.components, plan.bootstrap_contract)
             or type(plan.download_bytes) is not int
             or plan.download_bytes != _download_bytes(plan.components) - local_bytes
@@ -237,6 +258,8 @@ def plan_to_wire(plan: EnginePlan) -> dict:
     value = asdict(plan)
     if not plan.local_model_ids:
         value.pop("local_model_ids")
+    if not plan.cached_component_ids:
+        value.pop('cached_component_ids')
     if plan.bootstrap_contract is None:
         value.pop("bootstrap_contract")
     else:
@@ -249,7 +272,7 @@ def plan_from_wire(wire: dict) -> EnginePlan:
     """Strict reconstruction of a bounded receipt's canonical accepted snapshot."""
     try:
         fields = set(EnginePlan.__dataclass_fields__)
-        optional = {"bootstrap_contract", "local_model_ids"}
+        optional = {"bootstrap_contract", "local_model_ids", "cached_component_ids"}
         if not isinstance(wire, dict) or set(wire) - fields or fields - optional - set(wire):
             raise ValueError()
         if not isinstance(wire["components"], (list, tuple)) or len(wire["components"]) > 512:
@@ -278,6 +301,11 @@ def plan_from_wire(wire: dict) -> EnginePlan:
                for item in licenses):
             raise ValueError()
         data = dict(wire)
+        if 'cached_component_ids' in data:
+            cached = data['cached_component_ids']
+            if not isinstance(cached, (list, tuple)) or not 0 < len(cached) <= len(components):
+                raise ValueError()
+            data['cached_component_ids'] = tuple(cached)
         if "local_model_ids" in data:
             ids = data["local_model_ids"]
             if not isinstance(ids, (tuple, list)) or not 0 < len(ids) <= 3:
@@ -303,7 +331,8 @@ def plan_from_wire(wire: dict) -> EnginePlan:
 
 
 def build_engine_plan(manifest: EngineManifest, engine: str, hardware: EngineHardware,
-                      variant: str | None = None, *, local_model_ids: tuple[str, ...] = ()) -> EnginePlan:
+                      variant: str | None = None, *, local_model_ids: tuple[str, ...] = (),
+                      cached_component_ids: tuple[str, ...] = ()) -> EnginePlan:
     if engine not in ENGINES:
         raise EnginePlanError("UNKNOWN_ENGINE")
     if not isinstance(manifest, EngineManifest):
@@ -348,8 +377,9 @@ def build_engine_plan(manifest: EngineManifest, engine: str, hardware: EngineHar
     plan = EnginePlan(engine, chosen, components, _licenses(components, contract),
                       _download_bytes(components), _required_bytes(components), hardware,
                       (), tuple(dict.fromkeys(warnings)), manifest.digest, "",
-                      bootstrap_contract=contract, local_model_ids=local_model_ids)
-    local_bytes = _local_bytes(plan)
+                      bootstrap_contract=contract, local_model_ids=local_model_ids,
+                      cached_component_ids=cached_component_ids)
+    local_bytes = _local_bytes(plan) + _cached_bytes(plan)
     required_bytes = plan.required_bytes - 2 * local_bytes
     if hardware.free_bytes is None:
         blockers.append("DISK_SPACE_UNVERIFIED")

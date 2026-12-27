@@ -1,6 +1,6 @@
 # Migration status
 
-Updated 2026-12-22 (Asia/Jakarta).
+Updated 2026-12-27 (Asia/Jakarta).
 
 Current character scope: **Witch only**. Other character models and the Hiyori
 default candidate are retired. Earlier multi-character measurements below remain
@@ -5337,3 +5337,62 @@ $env:QT_QPA_PLATFORM = 'windows'
   All 240 frozen Amika modules matched source; bundle, strict LGPL codec, and
   private-model audits passed. Host upgrade of `%LOCALAPPDATA%\Programs\AmikaPrototype`
   to 0.1.20 awaits user run/confirmation.
+
+## 2026-12-27 — Personality settings and optional component setup (0.1.20 prototype)
+
+All eight implementation tasks in `claude-plan.md` are present on
+`codex/python-migration`. No separate `PLAN.md` was found.
+
+- Settings → Personality supports Default, Guided and Advanced modes in English
+  and Indonesian. Settings schema 1 remains compatible with existing profiles.
+  Saving or resetting updates the next Surface and Deep turn in an open chat.
+  Offscreen Qt chat with a mock transport covered all three modes, including
+  JSON emotion metadata. No live provider was contacted.
+- Engine review, installation, diagnostics, managed image recovery and memory
+  use the selected storage folder. Changing it leaves existing files in place.
+  Inno defaults to core only and can pass sd.cpp and BGE choices to a native
+  component review. Each download needs explicit consent and license approval.
+  Prototype and release launchers use their own data folders and markers.
+- `scripts/build_r2_manifest.py` builds a validated catalog offline. Tested the
+  [documented mappings](docs/native-managed-engines.md) with synthetic files.
+  No upload or change to the bundled catalog was made.
+- Restored the CPU avatar's 690 × 1024 default independently of GPU frame
+  limits. Made the offline engine probe use fixture disk capacity at install
+  time. The real installer continues to check available disk space.
+
+### Verification
+
+- `.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider --tb=short -rs`
+  ran all 252 test modules in 21 serial batches with isolated temporary paths
+  and offscreen Qt. The final sweep had 9,233 passes, one failure and seven
+  skips. The offline probe queried real free space despite synthetic hardware.
+  After fixing that fixture and adding a regression assertion, the entire
+  affected batch passed (471 passed, 2 skipped). Combined result across the
+  latest batches is **9,234 passed, 7 skipped, 0 failed**. All skips require
+  Windows symbolic-link privileges. See `.local/plan-20261227/suite-final/`,
+  including `batch12-verified.log`.
+- `.venv/Scripts/ruff.exe check src scripts tests packaging` passed.
+- Built `packaging/amika.spec` with PyInstaller and the staged LGPL codec
+  candidate. `scripts/check_bundle.py` and `scripts/audit_codecs.py` passed
+  with `--codec-candidate .local/codec-replacement-20261129/candidate`. All
+  242 frozen Amika modules and the prototype entrypoint matched source.
+- Source and frozen `--engine-probe` reports matched on all 44 fixture checks.
+  Frozen `--install-components --smoke-test 1200` with isolated `--data-dir`
+  showed review once for a pending Vulkan selection, skipped it after dismissal
+  and ignored malformed input. All three runs reached Setup and shut down
+  cleanly without creating an engine store or downloading models.
+- Inno Setup compiled `packaging/amika.iss` against the freshly audited bundle.
+  The prototype executable at `.local/plan-20261227/dist/Amika/Amika.exe`
+  is 9,828,938 bytes with SHA-256
+  `21d70c70bd4d0dbabfdf4a9b822d0cb2251436200950fefa1c1839b6bac6237a`.
+  The installer at `.local/installer-components-test/Amika-Components-Test.exe`
+  is 77,912,745 bytes with SHA-256
+  `ff56345d0d7a36908633d45876f256e097b17e6f7aa253115f5ba09c7f34ada7`.
+
+### Remaining verification and release gates
+
+- The installer was compiled only. Interactive checks of core defaults, folder
+  visibility, space preview, cancellation and post-install handoff remain open.
+  Clean Windows install, startup, upgrade and uninstall also remain open.
+- BGE needs a compatible bootstrap catalog. Real model downloads, device tests,
+  R2 publication, distribution approvals and release acceptance remain separate.

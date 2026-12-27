@@ -999,8 +999,9 @@ def run_engine_probe(data_dir, report_path):
             threads.append(get_ident())
             with httpx.Client(transport=httpx.MockTransport(transport), trust_env=False) as client:
                 clients.append(client)
-                return EngineInstaller(self.store, EngineDownloader(self.store, transport=client)).install(
-                    *args, **kwargs)
+                downloader = EngineDownloader(self.store, transport=client)
+                return EngineInstaller(self.store, downloader,
+                                       disk_probe=lambda _: hardware.free_bytes).install(*args, **kwargs)
 
         def inspect(self, plan):
             threads.append(get_ident())

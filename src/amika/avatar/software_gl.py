@@ -11,7 +11,7 @@ import sysconfig
 import tempfile
 
 from .physics import _pin_cache, _windows_directory
-from .scene_frames import MAX_SCENE_HEIGHT, SCENE_FRAME_INTERVAL_NS
+from .scene_frames import DEFAULT_SCENE_HEIGHT, DEFAULT_SCENE_WIDTH, SCENE_FRAME_INTERVAL_NS
 from .snapshot import _hash_stream, _read_pin
 
 
@@ -25,7 +25,7 @@ _driver = None
 class SoftwareSceneResolution:
     """Reduce the chat framebuffer when sustained CPU drawing misses its deadlines."""
 
-    _HEIGHTS = (MAX_SCENE_HEIGHT, 768, 640, 512)
+    _HEIGHTS = (DEFAULT_SCENE_HEIGHT, 768, 640, 512)
 
     def __init__(self):
         self._level = 0
@@ -34,7 +34,7 @@ class SoftwareSceneResolution:
     @property
     def size(self):
         height = self._HEIGHTS[self._level]
-        return round(690 * height / MAX_SCENE_HEIGHT), height
+        return round(DEFAULT_SCENE_WIDTH * height / DEFAULT_SCENE_HEIGHT), height
 
     def reset_window(self):
         self._first_start = 0

@@ -545,6 +545,35 @@ def test_explicit_review_preserves_restart_plan_despite_changed_free_disk(owners
     wait(owner)
 
 
+@pytest.mark.parametrize('pointer', ['pending', 'selected'])
+def test_sd_catalog_upgrade_reviews_new_plan_only_after_previous_install_committed(owners, tmp_path, pointer):
+    from amika.setup.engine_install import EngineInstaller
+    from amika.setup.engine_store import EngineInstallStore
+
+    store = EngineInstallStore(tmp_path)
+    path = store.path(f'{pointer}-sdcpp.json')
+    old = fixture_plan()
+    if pointer == 'selected':
+        old = publish_fixture_installation(store, old)
+    else:
+        store.write_json(path, {'schema_version': 1, 'plan': plan_to_wire(old)})
+    before = path.read_bytes()
+    owner = owners(manifest_loader=load_default_manifest, hardware_probe=lambda *a, **kw: old.hardware,
+                   planner=build_engine_plan, installer_factory=lambda root: EngineInstaller(store))
+    events = []
+    owner.event.connect(events.append)
+    owner.submit('plan', engine='sdcpp', variant='auto')
+    wait(owner)
+    if pointer == 'selected':
+        fresh = build_engine_plan(load_default_manifest(), 'sdcpp', old.hardware)
+        assert events[-1]['value']['digest'] == fresh.digest != old.digest
+        assert events[-1]['value']['ready'] and not events[-1]['value']['restored']
+        assert store.selected_plan('sdcpp', manifest=make_manifest(old.components)) == old
+    else:
+        assert events[-1]['code'] == 'STALE_PLAN' and owner.reviewed_digest is None
+    assert path.read_bytes() == before
+
+
 def test_fresh_hardware_blocker_preserves_previous_plan_for_recovery_only(owners, tmp_path):
     from amika.setup.engine_install import EngineInstaller
     from amika.setup.engine_store import EngineInstallStore
@@ -848,6 +877,31 @@ def test_recovery_choice_admission_never_accepts_install_consent(owners, payload
     with pytest.raises(EngineSettingsRuntimeError) as error:
         owner.submit('recover_review', **payload)
     assert error.value.code == 'INVALID_REQUEST' and not owner.busy
+
+
+def test_transfer_totals_keep_verified_bytes_and_exclude_resumed_prefix_from_speed():
+    from amika.setup.engine_runtime import TransferProgress
+
+    plan = fixture_plan()
+    first, second = plan.download_components[:2]
+    clock = iter([10., 11., 12., 13., 14.])
+    transfer = TransferProgress(plan, lambda: next(clock))
+
+    def update(component, offset, phase='downloading'):
+        return transfer.update(dict(phase=phase, component_id=component.id,
+                                    downloaded_bytes=offset, total_bytes=component.size_bytes))
+
+    assert 'bytes_per_second' not in update(first, 3)
+    first_done = update(first, 5)
+    assert first_done['bytes_per_second'] == 2 and first_done['eta_seconds'] == 8
+    assert update(first, 5, 'verified')['downloaded_bytes'] == 5
+    resumed = update(second, 1)
+    assert resumed['total_bytes'] == plan.download_bytes == 20
+    assert resumed['downloaded_bytes'] == 6 and 'bytes_per_second' not in resumed
+    assert update(second, 4)['bytes_per_second'] == 3
+    restarted = update(second, 0)
+    assert restarted['downloaded_bytes'] == 5 and 'eta_seconds' not in restarted
+    assert transfer.update({'phase': 'installed'})['phase'] == 'verifying'
 
 
 def test_progress_is_bounded_and_drops_raw_worker_data(owners):
