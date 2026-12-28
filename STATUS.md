@@ -5456,3 +5456,38 @@ All eight implementation tasks in `claude-plan.md` are present on
   installation, restart and GPU generation. The installer was compiled only.
 - BGE needs an approved catalog and bootstrap. Distribution approval and
   release acceptance remain open.
+
+<a id="prototype-0121"></a>
+
+## 2026-12-28 — Settings and Component Setup (0.1.21 prototype)
+
+- Updated Settings navigation, light and dark themes, and Local Engines cards.
+  Each reviewed plan shows the storage destination and credits verified cached
+  files. One checkbox accepts the listed licenses. A separate checkbox gives
+  download consent. Changing the plan clears the approvals.
+- Interactive Windows Setup now opens `--component-setup-only` before Finish
+  for selected sd.cpp or ComfyUI components. Core-only and silent installs skip
+  the handoff. BGE remains unavailable pending an approved catalog and bootstrap.
+- [Component Setup](docs/native-managed-engines.md#installer-and-folder-selection)
+  reports progress, speed and time remaining. Users can pause, resume, retry
+  and verify files. The installer distinguishes installed (0),
+  skipped (10), incomplete (11), failed (12) and invalid handoff (13).
+
+### Verification
+
+- The final isolated pytest run covered 252 modules in 21 batches.
+  **9,253 passed, 7 skipped, 0 failed**. Ruff passed. Offscreen Qt checks found no
+  layout issues across 89 cases at each of 100%, 125%, 150% and 200% scaling
+  (356 checks). See `modern21b-batches.json` and the four `layout-*.json`
+  reports under `.local/prototype-0.1.21/modern/qa/`.
+- The prototype bundle and strict LGPL codec audits passed. All 246 frozen
+  Amika modules matched source. Source and frozen `--engine-probe` (44 checks)
+  and `--settings-probe` (33 checks) reports agreed. Isolated handoff tests
+  covered single and multiple selections, invalid and missing requests, core
+  startup and startup after Component Setup. No optional models were downloaded.
+- Inno Setup produced
+  `.local/prototype-0.1.21/modern/Amika Prototype Setup 0.1.21.exe`
+  (77,998,036 bytes), SHA-256
+  `9c73fd758320efa9295e5c4647a03bfd77ba008a2637fb3563561886d9b4a9ea`.
+  The installed executable matched the 0.1.21 bundle during that check, with
+  SHA-256 `71e258799d04b9d603f861feb34a92813abadea639966c9fa924cefd1284808b`.

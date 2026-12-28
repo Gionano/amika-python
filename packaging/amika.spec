@@ -6,6 +6,7 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata, get_package_paths
 
 root = Path(SPECPATH).parent
+entrypoint = "release_entrypoint.py" if "--release" in sys.argv[1:] else "entrypoint.py"
 icons = root / "src/amika/ui/icons"
 bundle_check = run_path(str(root / "scripts/check_bundle.py"))
 notice_packages = bundle_check["BUNDLED_DISTRIBUTIONS"]
@@ -24,7 +25,7 @@ if codec_notices:
 # hook-av preserves the Windows wheel's sibling av.libs DLL directory. Copying
 # its full distribution metadata also retains the installed PyAV license/authors.
 analysis = Analysis(
-    [str(root / "packaging/entrypoint.py")],
+    [str(root / "packaging" / entrypoint)],
     pathex=[str(root / "src")],
     binaries=collect_dynamic_libs("live2d"),
     datas=metadata + notices + collect_data_files("live2d", includes=["FrameworkShaders/**/*"]) + [
@@ -51,7 +52,7 @@ analysis = Analysis(
 archive = PYZ(analysis.pure)
 executable = EXE(archive, analysis.scripts, [], exclude_binaries=True, name="Amika",
                  debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
-                 icon=str(icons / "icon.ico"), console=True, disable_windowed_traceback=False)
+                 icon=str(icons / "icon.ico"), console=True)
 # Cubism imports opengl32.dll by name. Only the isolated CPU worker explicitly loads
 # this private copy of Qt's Mesa library. The ordinary Windows DLL search stays intact.
 mesa = Path(get_package_paths("PySide6")[1]) / "opengl32sw.dll"

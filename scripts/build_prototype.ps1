@@ -49,7 +49,9 @@ try {
         $env:AMIKA_PYAV_NOTICES = Join-Path $taskCodecRoot 'notices'
     }
     $ErrorActionPreference = 'Continue'
-    & $taskPython -m PyInstaller --noconfirm --clean @taskPyInstallerArgs packaging/amika.spec 2>&1 | ForEach-Object { $_.ToString() }
+    $taskSpecArgs = @('packaging/amika.spec')
+    if ($Release) { $taskSpecArgs += @('--', '--release') }
+    & $taskPython -m PyInstaller --noconfirm --clean @taskPyInstallerArgs @taskSpecArgs 2>&1 | ForEach-Object { $_.ToString() }
     $taskBuildExitCode = $LASTEXITCODE
 } finally {
     $ErrorActionPreference = $taskPreviousPreference

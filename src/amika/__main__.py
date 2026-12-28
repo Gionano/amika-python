@@ -142,9 +142,92 @@ def _save_renderer_choice(root, selection, *, model_path=None, task_factory=None
         return None, "worker_failed"
 
 
-def main(argv=None):
+def _launcher_paths(data_dir, *, prototype):
+    from amika.core.paths import AppPaths
+
+    frozen = getattr(sys, 'frozen', False)
+    if frozen and sys.platform == 'win32':
+        from amika.desktop.uninstall_data import hold_launcher_marker
+        hold_launcher_marker(prototype=prototype)
+    if data_dir:
+        return AppPaths(data_dir)
+    if frozen:
+        return AppPaths.for_current_user(prototype=prototype)
+    return AppPaths(Path(__file__).resolve().parents[2] / '.local/data')
+
+
+def _review_installer_components(app, paths, handoff, *, smoke_ms=None, installer_only=False,
+                                 screenshot=None):
+    if handoff is None:
+        return None
+    from amika.ui.engine_settings_window import EngineSettingsWindow
+
+    # The launcher must stay alive between the component dialog and setup/chat.
+    previous = app.quitOnLastWindowClosed()
+    app.setQuitOnLastWindowClosed(False)
+    try:
+        options = {}
+        if installer_only:
+            from PySide6.QtCore import QLocale
+            options = {'installer_only': True,
+                       'language': 'id' if QLocale.system().name().startswith('id') else 'en'}
+        dialog = EngineSettingsWindow(paths, handoff=handoff, **options)
+        if smoke_ms is not None:
+            from PySide6.QtCore import QTimer
+            def finish_review():
+                if screenshot is not None:
+                    dialog.screenshot_saved = dialog.grab().save(str(screenshot))
+                dialog.reject()
+
+            dialog.setEnabled(False)
+            QTimer.singleShot(smoke_ms, dialog, finish_review)
+        dialog.exec()
+        return dialog
+    finally:
+        app.setQuitOnLastWindowClosed(previous)
+
+
+def _component_setup_only(app, paths, handoff, args, emit):
+    """Never start the main application or translate a dismissed review into success."""
+    from amika.setup.installer_handoff import ComponentExit
+
+    dialog = None
+    code = ComponentExit.INVALID_HANDOFF
+    clean = True
+    results = {}
+    try:
+        if handoff is not None:
+            dialog = _review_installer_components(
+                app, paths, handoff, smoke_ms=args.smoke_test, installer_only=True,
+                screenshot=args.screenshot)
+            results = dialog.component_results()
+            code = dialog.exit_code()
+    except (ValueError, RuntimeError, OSError):
+        code = ComponentExit.FAILED
+    finally:
+        if dialog is not None:
+            from amika.ui.probe_cleanup import dispose_probe_roots
+            clean = dispose_probe_roots([dialog], cleanup_confirmed=dialog.shutdown(timeout=5.0),
+                                        application=app)
+            if not clean or (args.screenshot and not getattr(dialog, 'screenshot_saved', False)):
+                code = ComponentExit.FAILED
+    if args.smoke_test:
+        if not emit({'component_setup_shown': dialog is not None, 'setup_shown': False,
+                     'outcome': code.name.lower(), 'components': results,
+                     'cleanup_confirmed': clean, 'migration_complete': False}):
+            return int(ComponentExit.FAILED)
+    return int(code)
+
+
+def main(argv=None, *, prototype=True):
     argv = tuple(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description="Amika native migration prototype")
+    components = parser.add_mutually_exclusive_group()
+    components.add_argument('--install-components', action='store_true',
+                            help='Review pending optional components before starting Amika')
+    components.add_argument('--component-setup-only', action='store_true',
+                            help='Review the installer selection, report the result and exit')
+    components.add_argument('--after-component-setup', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument("--doctor", action="store_true", help="Print runtime information without user data")
     parser.add_argument("--setup-doctor", action="store_true", help="Offline read-only check of engine catalog, hardware, and installed receipts in --data-dir")
     parser.add_argument("--verify-hashes", action="store_true", help="Rehash installed engine receipt files during --setup-doctor")
@@ -207,6 +290,14 @@ def main(argv=None):
     parser.add_argument("--remove-prototype-data", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--remove-user-data", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.install_components or args.component_setup_only or args.after_component_setup:
+        defaults = vars(parser.parse_args([]))
+        allowed = {'install_components', 'component_setup_only', 'after_component_setup',
+                   'data_dir', 'smoke_test', 'report', 'screenshot'}
+        if any(value != defaults[key] for key, value in vars(args).items() if key not in allowed):
+            parser.error('Use component launcher options separately from other modes.')
+        if args.component_setup_only and args.smoke_test is not None and not args.data_dir:
+            parser.error('Component smoke tests require an isolated --data-dir.')
     if args.scene_trial:
         defaults = vars(parser.parse_args([]))
         allowed = {"scene_trial", "avatar", "data_dir", "report"}
@@ -517,7 +608,6 @@ def main(argv=None):
     from PySide6.QtCore import QTimer
     from PySide6.QtGui import QIcon, QSurfaceFormat
     from PySide6.QtWidgets import QApplication, QMessageBox
-    from amika.core.paths import AppPaths
     from amika.core.process_lifetime import ProcessLifetimeError, ensure_process_lifetime
     from amika.ui import ICON_DIR
 
@@ -533,19 +623,11 @@ def main(argv=None):
     surface.setAlphaBufferSize(8)
     surface.setSamples(0)
     QSurfaceFormat.setDefaultFormat(surface)
-    if args.data_dir:
-        paths = AppPaths(args.data_dir)
-    elif getattr(sys, "frozen", False):
-        paths = AppPaths.for_current_user(prototype=True)
-    else:
-        paths = AppPaths(Path(__file__).resolve().parents[2] / ".local/data")
-    if getattr(sys, "frozen", False) and sys.platform == "win32":
-        from amika.desktop.uninstall_data import hold_launcher_marker
-        try:
-            hold_launcher_marker()
-        except OSError:
-            emit({"gui_started": False, "code": "ownership_failed", "migration_complete": False})
-            return 1
+    try:
+        paths = _launcher_paths(args.data_dir, prototype=prototype)
+    except (RuntimeError, OSError):
+        emit({"gui_started": False, "code": "ownership_failed", "migration_complete": False})
+        return 1
     if args.save_renderer:
         selection, code = _save_renderer_choice(paths.root, selection,
             **({"model_path": Path(os.path.abspath(args.avatar))} if args.avatar else {}))
@@ -553,10 +635,17 @@ def main(argv=None):
             emit({"gui_started": False, "code": code, "renderer_saved": False,
                   "migration_complete": False})
             return 1
+    handoff = None
+    if (not (args.chat or args.avatar or args.after_component_setup)
+            and (args.install_components or args.component_setup_only or not args.smoke_test)):
+        from amika.setup.installer_handoff import read_installer_handoff
+        handoff = read_installer_handoff(paths.root)
     app = QApplication([sys.argv[0]])
-    app.setApplicationName("Amika Python Prototype")
+    app.setApplicationName("Amika Python Prototype" if prototype else "Amika")
     app.setOrganizationName("Amika")
     app.setWindowIcon(QIcon(str(ICON_DIR / "icon.png")))
+    if args.component_setup_only:
+        return _component_setup_only(app, paths, handoff, args, emit)
     if args.avatar_production_probe:
         from amika.avatar.production_probe import run_production_probe
         try:
@@ -572,6 +661,7 @@ def main(argv=None):
     session = None
     window = None
     setup_launch = not (args.chat or args.avatar)
+    component_window = None
     avatar_tray = None
     avatar_shortcuts = None
     if args.chat:
@@ -596,11 +686,12 @@ def main(argv=None):
         from amika.ui.setup_window import SetupWindow
         try:
             setup_options = {"renderer_selection": selection} if selection is not None else {}
-            if not argv:
+            if not argv or argv in (('--install-components',), ('--after-component-setup',)):
                 from amika.desktop.windows_startup import frozen_windows_startup
                 startup = frozen_windows_startup()
                 if startup is not None:
                     setup_options["windows_startup"] = startup
+            component_window = _review_installer_components(app, paths, handoff, smoke_ms=args.smoke_test)
             window = SetupWindow(paths, **setup_options)
         except (ValueError, RuntimeError, OSError):
             QMessageBox.critical(None, "Amika", "Application data could not be loaded. Preserve it and retry with an isolated data directory.")
@@ -638,6 +729,8 @@ def main(argv=None):
             if chat is not None and not window.isVisible() and chat.isVisible():
                 display = chat
             result = {"gui_started": bool(display and display.isVisible()), "migration_complete": False}
+            if args.install_components:
+                result['component_setup_shown'] = component_window is not None
             if setup_launch or args.chat:
                 result.update(startup_window=startup_window,
                               setup_visible=setup_launch and window.isVisible())
@@ -737,6 +830,8 @@ def main(argv=None):
         window.close()
     cleaned = (session.shutdown(timeout=3.0) if session is not None else
                window.shutdown() if args.chat else window.shutdown_avatar_loading())
+    if component_window is not None:
+        cleaned = component_window.shutdown(timeout=3.0) and cleaned
     if result is not None:
         if session is not None:
             result["avatar_lifecycle"] = session.lifecycle_report()
