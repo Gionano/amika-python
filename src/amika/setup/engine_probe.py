@@ -866,7 +866,7 @@ def _run_restart_review(data, *, manifest, hardware, worker, wait, windows, runt
                 and form.plan['variant'] == 'vulkan' and form.plan['ready'] is False
                 and 'INSUFFICIENT_DISK' in form.plan['review_blockers']
                 and not form.download_consent.isChecked()
-                and all(not box.isChecked() for _, box in form._licenses)
+                and not form.license_consent.isChecked()
                 and not form.install_button.isEnabled())
         checks[f'restart_{pointer}_digest_preserved'] = good
         restored.append(available)
@@ -1055,7 +1055,7 @@ def run_engine_probe(data_dir, report_path):
         event = action(form, 'request_plan')
         checks['native_plan_binds_exact_files_and_licenses'] = (
             event['status'] == 'ok' and form.plan['digest'] == selected_plan.digest
-            and len(form.plan['components']) == 4 and len(form._licenses) == 1
+            and len(form.plan['components']) == 4 and len(form.plan['licenses']) == 1
             and form.plan['ready'] is True)
         if not checks['native_plan_binds_exact_files_and_licenses']:
             raise RuntimeError('Synthetic plan was not admitted.')
@@ -1073,8 +1073,7 @@ def run_engine_probe(data_dir, report_path):
             and len(requests) == before)
         if not checks['download_consent_is_required'] or not checks['every_license_is_required']:
             raise RuntimeError('Synthetic consent was not enforced.')
-        for _, checkbox in form._licenses:
-            checkbox.setChecked(True)
+        form.license_consent.setChecked(True)
         stage = 'interruption'
         event = action(form, 'request_install')
         store = EngineInstallStore(data)

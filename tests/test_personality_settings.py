@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtWidgets import QApplication
 
 from amika.conversation.prompts import (
     SURFACE_SYSTEM_PROMPT,
@@ -10,6 +11,7 @@ from amika.core.paths import AppPaths
 from amika.providers.registry import ProviderRegistry
 from amika.settings.service import SettingsService
 from amika.settings.schema import SettingsError, empty_settings, validate_document, validate_personality
+from amika.ui.settings_forms import PersonalityForm
 
 
 def test_validate_personality_accepts_default_structured_and_custom():
@@ -143,6 +145,29 @@ def test_apply_form_saves_and_resets_personality_without_touching_secrets():
     assert restored["personality"] == {"mode": "default"}
 
 
+def test_personality_form_round_trips_structured_custom_and_reset():
+    from amika.ui.probe_cleanup import dispose_probe_roots
+
+    app = QApplication.instance() or QApplication([])
+    form = PersonalityForm(language="en")
+    try:
+        form.load({"personality": {
+            "mode": "structured",
+            "characterName": "Mina",
+            "speakingStyle": "Warm and brief",
+        }})
+        out = form.values()["personality"]
+        assert out["mode"] == "structured"
+        assert out["characterName"] == "Mina"
+        assert out["speakingStyle"] == "Warm and brief"
+
+        form.reset_to_default()
+        assert form.values()["personality"]["mode"] == "default"
+    finally:
+        form.close()
+        assert dispose_probe_roots([form], cleanup_confirmed=True, application=app)
+
+
 @pytest.mark.parametrize('mode', ['say', 'say+think'])
 def test_generate_conversation_propagates_personality_to_surface_and_deep(mode):
     import asyncio
@@ -193,3 +218,81 @@ def test_generate_conversation_propagates_personality_to_surface_and_deep(mode):
     assert all('Astronomy' in prompt and 'Avoid cliches.' in prompt for _, prompt in seen)
     if mode == 'say+think':
         assert seen[1][0] == "llm" and "Sora" in seen[1][1] and "Return exactly one valid JSON object" in seen[1][1]
+
+
+def test_chat_uses_saved_guided_advanced_and_reset_prompts_on_the_next_turn(tmp_path):
+    import json
+    from threading import get_ident
+
+    import httpx
+
+    from amika.ui.chat_window import ChatWindow
+    from amika.ui.probe_cleanup import dispose_probe_roots
+    from test_chat_gui import until
+
+    app = QApplication.instance() or QApplication([])
+    paths, main_thread = AppPaths(tmp_path), get_ident()
+    settings = SettingsService(paths)
+    settings.save_chat('fixture', {'adapter': 'openaiCompatible', 'baseUrl': 'https://provider.test/v1',
+                       'flags': {'supportsJsonMode': True}}, {'profile': 'fixture', 'model': 'fixture'}, 0)
+    requests = []
+
+    async def respond(request):
+        assert get_ident() != main_thread
+        body = json.loads(request.content)
+        requests.append(body['messages'][0]['content'])
+        surface = body.get('max_tokens') == 256
+        reply = {'segments': [{'register': 'casual', 'emotion': 'senang' if surface else 'kagum',
+                              'text': 'One moment.' if surface else 'Stars are bright.'}]}
+        if surface:
+            reply.update(status='ok', mode='say+think')
+        chunk = json.dumps({'choices': [{'delta': {'content': json.dumps(reply)}}]})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'},
+                              content=f'data: {chunk}\n\ndata: [DONE]\n\n'.encode())
+
+    class FixtureRegistry(ProviderRegistry):
+        def __init__(self):
+            self.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+            super().__init__(SettingsService(paths).read(), None, client=self.client)
+
+        async def aclose(self):
+            await super().aclose()
+            await self.client.aclose()
+
+    window = ChatWindow(paths, registry_factory=FixtureRegistry)
+    try:
+        window.load_saved_settings()
+        window.show()
+        until(lambda: window._settings_document is not None and window.send_button.isEnabled(), app, 8)
+        editor = window.open_settings()
+        until(lambda: editor.ready and not editor.busy, app, 8)
+        editor.tabs.setCurrentIndex(editor._steps.index('personality'))
+        form = editor.forms.form('personality')
+        assert editor.test_slot.isHidden() and editor.test_button.isHidden()
+        assert 'avatar' not in editor.status.text().lower()
+        for version, mode in enumerate(('structured', 'custom', 'default'), start=2):
+            if mode == 'structured':
+                form.mode_choice.setCurrentIndex(form.mode_choice.findData(mode))
+                form.character_name.setText('Luna')
+                form.custom_instructions.setPlainText('Be curious.\nTalk about the stars.')
+            elif mode == 'custom':
+                form.mode_choice.setCurrentIndex(form.mode_choice.findData(mode))
+                form.custom_system_prompt.setPlainText('Nova.\nSpeak softly.')
+                form.custom_surface_prompt.setPlainText('Quick Nova.')
+            else:
+                form.reset_button.click()
+            assert editor.save_selected()
+            until(lambda: window._settings_document['version'] == version and not editor.busy
+                  and window.send_button.isEnabled(), app, 8)
+            document = settings.read()
+            assert document['personality']['mode'] == mode
+            expected = resolve_personality_prompts(document['personality'])
+            window.input.setPlainText('Tell me about a star.')
+            assert window.send()
+            until(lambda: window.active_turn is None, app, 8)
+            assert len(requests) == (version - 1) * 2
+            assert all(prompt in actual for prompt, actual in zip(expected, requests[-2:], strict=True))
+            assert window._history[-1]['content'] == 'One moment. Stars are bright.'
+            assert any(event.get('emotion') == 'kagum' for event in window._bubbles[-1].reply_events)
+    finally:
+        assert dispose_probe_roots([window], cleanup_confirmed=window.shutdown(), application=app)

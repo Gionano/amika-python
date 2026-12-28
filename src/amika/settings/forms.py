@@ -59,7 +59,9 @@ def validate_form(step, values):
     object_fields(values, allowed)
     checked = deepcopy(bounded(values))
     if 'ui' in checked:
-        object_fields(checked['ui'], ('language',))
+        object_fields(checked['ui'], ('language', 'theme'))
+        if checked['ui'].get('theme', 'system') not in ('system', 'light', 'dark'):
+            raise SettingsError()
         if checked['ui'].get('language') not in ('id', 'en'):
             raise SettingsError()
     if 'preferences' in checked:

@@ -3,19 +3,23 @@
 from copy import deepcopy
 import time
 
-from PySide6.QtCore import QTimer, Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton,
-                              QScrollArea, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSignalBlocker, QTimer, Signal
+from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QPushButton,
+                              QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from amika.settings.schema import SettingsError, empty_settings, validate_document
 
+from .preferences_controls import Card, PreferenceCombo, Segments, label, prepare_page, vector_icon
+from .preferences_theme import PreferencesTheme
+from .settings_navigation import InformationPage, PAGES, SettingsNavigation
 
-TEST_SLOTS = {'language': (), 'avatar': (), 'voice': ('tts', 'surface', 'reflection', 'router'), 'hearing': ('stt',),
+
+TEST_SLOTS = {'language': (), 'avatar': (), 'personality': (), 'voice': ('tts', 'surface', 'reflection', 'router'), 'hearing': ('stt',),
               'vision': ('vision', 'visionFilter'), 'pap': ('planner',),
               'memory': ('memoryWriter', 'memoryEmbedding'), 'privacy': (),
               'providers': ('llm', 'surface', 'reflection', 'router', 'planner', 'vision',
                             'visionFilter', 'stt', 'tts', 'memoryWriter', 'memoryEmbedding')}
-FORM_TITLES = {'language': ('Language', 'Bahasa'), 'avatar': ('Avatar', 'Avatar'), 'voice': ('Voice', 'Suara'),
+FORM_TITLES = {'language': ('Language', 'Bahasa'), 'avatar': ('Avatar', 'Avatar'), 'personality': ('Personality', 'Kepribadian'), 'voice': ('Voice', 'Suara'),
                'hearing': ('Hearing', 'Pendengaran'), 'vision': ('Vision', 'Penglihatan'),
                'pap': ('Photos / PAP', 'Foto / PAP'), 'memory': ('Memory', 'Memori'),
                'privacy': ('Privacy', 'Privasi'), 'providers': ('Providers', 'Penyedia')}
@@ -105,20 +109,42 @@ class LanguageForm(QWidget):
     """A language draft shares the optional forms' revision and reload contract."""
 
     changed = Signal(int)
+    appearance_changed = Signal(str)
 
     def __init__(self, parent, language='en'):
         super().__init__(parent)
         self.step, self.revision, self.dirty = 'language', 0, False
         layout = QVBoxLayout(self)
-        self.label = QLabel()
-        self.language_choice = QComboBox()
+        language_card = Card()
+        self.label = label(role='title')
+        self.language_choice = PreferenceCombo()
+        self.language_choice.setObjectName('displayLanguage')
         self.language_choice.addItem('Bahasa Indonesia', 'id')
         self.language_choice.addItem('English', 'en')
-        layout.addWidget(self.label)
-        layout.addWidget(self.language_choice)
+        language_card.body.addWidget(self.label)
+        language_card.body.addWidget(self.language_choice)
+        layout.addWidget(language_card)
+        appearance = Card()
+        self.appearance = label(role='title')
+        appearance.body.addWidget(self.appearance)
+        self.theme_choice = PreferenceCombo()
+        self._has_theme = False
+        for value in ('system', 'light', 'dark'):
+            self.theme_choice.addItem(value, value)
+        self.themes = Segments(self.theme_choice, ('System', 'Light', 'Dark'))
+        for i, icon in enumerate(('desktop', 'sun', 'moon')):
+            self.themes.group.button(i).setIcon(vector_icon(icon))
+        self.theme_note = label()
+        appearance.body.addWidget(self.themes)
+        appearance.body.addWidget(self.theme_note)
+        layout.addWidget(appearance)
         layout.addStretch()
         self.language_choice.currentIndexChanged.connect(self._edited)
+        self.theme_choice.currentIndexChanged.connect(self._edited)
+        self.theme_choice.currentIndexChanged.connect(
+            lambda: self.appearance_changed.emit(self.theme_choice.currentData()))
         self.set_language(language)
+        prepare_page(self)
 
     def _edited(self, *_):
         self.revision += 1
@@ -134,11 +160,21 @@ class LanguageForm(QWidget):
             self.language_choice.setCurrentIndex(self.language_choice.findData(language))
         finally:
             self.language_choice.blockSignals(previous)
+        self._has_theme = 'theme' in document.get('ui', {})
+        theme = document.get('ui', {}).get('theme', 'system')
+        with QSignalBlocker(self.theme_choice):
+            self.theme_choice.setCurrentIndex(self.theme_choice.findData(theme))
+        self.themes.sync()
+        self.appearance_changed.emit(theme)
         self.revision += 1
         self.dirty = False
 
     def values(self):
-        return {'ui': {'language': self.language_choice.currentData()}}
+        ui = {'language': self.language_choice.currentData()}
+        theme = self.theme_choice.currentData()
+        if self._has_theme or theme != 'system':
+            ui['theme'] = theme
+        return {'ui': ui}
 
     def clear_secrets(self):
         pass
@@ -146,6 +182,12 @@ class LanguageForm(QWidget):
     def set_language(self, language):
         self.setWindowTitle('Language' if language == 'en' else 'Bahasa')
         self.label.setText('Display language' if language == 'en' else 'Bahasa tampilan')
+        self.language_choice.setAccessibleName(self.label.text())
+        en = language == 'en'
+        self.appearance.setText('Appearance' if en else 'Tampilan')
+        self.themes.translate(('System', 'Light', 'Dark') if en else ('Sistem', 'Terang', 'Gelap'))
+        self.theme_note.setText('System follows your Windows color mode.' if en else
+                                'Sistem mengikuti mode warna Windows.')
 
     def snapshot(self):
         return dict(step=self.step, revision=self.revision, dirty=self.dirty)
@@ -163,7 +205,7 @@ class SettingsWindow(QDialog):
     def __init__(self, paths, parent=None, *, language='en', runtime_factory=None,
                  avatar_runtime_factory=None, engine_window_factory=None):
         super().__init__(parent)
-        from .settings_forms import SettingsForms
+        from .settings_forms import PersonalityForm, SettingsForms
         from .avatar_settings_form import AvatarSettingsForm
         self.paths, self.language = paths, language
         self._engine_window_factory = engine_window_factory
@@ -175,8 +217,9 @@ class SettingsWindow(QDialog):
         self.vision_form = self.forms.form('vision')
         self.vision_form.find_cameras.clicked.connect(self._discover_cameras)
         self.avatar_form = AvatarSettingsForm(self, language=language)
+        self.personality_form = PersonalityForm(self, language=language)
         self.forms.forms = {'language': LanguageForm(self, language), 'avatar': self.avatar_form,
-                            **self.forms.forms}
+                            'personality': self.personality_form, **self.forms.forms}
         self._steps = tuple(self.forms.forms)
         self._settings_steps = tuple(step for step in self._steps if step != 'avatar')
         self._versions = dict.fromkeys(self._steps, 0)
@@ -191,50 +234,97 @@ class SettingsWindow(QDialog):
         self.avatar_runtime.event.connect(self._avatar_event)
         self.retained_owners = []
         self.setWindowTitle(self.text('Amika Settings', 'Pengaturan Amika'))
-        self.resize(860, 760)
-        from .theme import APP_STYLESHEET
-        self.setStyleSheet(APP_STYLESHEET)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(10)
+        self.theme = PreferencesTheme(self)
+        self.forms.form('language').appearance_changed.connect(self._apply_theme)
+        available = self.screen().availableGeometry()
+        self.resize(min(1040, available.width() - 32), min(760, available.height() - 56))
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.navigation = SettingsNavigation(self, language)
+        self.search = self.navigation.search
+        self.engines_button = self.navigation.buttons['engines']
+        self.navigation.selected.connect(self._navigate)
+        outer.addWidget(self.navigation)
+        self.theme.changed.connect(self._update_icons)
+        content = QVBoxLayout()
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(0)
+        outer.addLayout(content, 1)
+        layout = QVBoxLayout()
+        layout.setContentsMargins(24, 20, 16, 8)
+        layout.setSpacing(8)
+        content.addLayout(layout, 1)
+        self.heading = label(role='heading')
+        self.description = label()
+        layout.addWidget(self.heading)
+        layout.addWidget(self.description)
+        layout.addSpacing(8)
+        self.pages = QStackedWidget()
         self.tabs = QTabWidget()
+        self.tabs.tabBar().hide()
+        self.tabs.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self.tabs.setDocumentMode(True)
+        self.tabs.setObjectName('settingsForms')
         for step, form in self.forms.forms.items():
             scroll = QScrollArea()
+            scroll.setObjectName('page_' + step)
             scroll.setWidgetResizable(True)
             scroll.setWidget(form)
             self.tabs.addTab(scroll, self.text(*FORM_TITLES[step]))
-        layout.addWidget(self.tabs, 1)
-        self.engines_button = QPushButton(self.text('Manage local engines…', 'Kelola mesin lokal…'))
-        self.engines_button.clicked.connect(self.open_engines)
-        self.status = QLabel(self.text('Loading saved settings…', 'Membaca pengaturan tersimpan…'))
-        self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.status.setWordWrap(True)
-        self.status.setProperty("role", "hint")
-        layout.addWidget(self.status)
-        test_row = QHBoxLayout()
+        self.pages.addWidget(self.tabs)
+        self.info = {}
+        for key in ('desktop', 'about'):
+            page = InformationPage(key, parent, language)
+            self.info[key] = page
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(page)
+            self.pages.addWidget(scroll)
+        self._page = 'language'
+        layout.addWidget(self.pages, 1)
+        self.tests = QWidget()
+        test_row = QHBoxLayout(self.tests)
+        test_row.setContentsMargins(0, 0, 8, 8)
         test_row.setSpacing(8)
-        self.test_slot = QComboBox()
-        self.test_button = QPushButton(self.text('Test selected provider', 'Uji penyedia terpilih'))
+        self.test_slot = PreferenceCombo()
+        self.test_button = QPushButton()
         test_row.addWidget(self.test_slot)
         test_row.addWidget(self.test_button)
-        test_row.addWidget(self.engines_button)
         test_row.addStretch()
-        layout.addLayout(test_row)
+        layout.addWidget(self.tests)
+        footer = QFrame()
+        footer.setObjectName('preferencesFooter')
+        actions = QVBoxLayout(footer)
+        actions.setContentsMargins(24, 10, 24, 14)
+        actions.setSpacing(8)
+        self.status = label(self.text('Loading saved settings…', 'Membaca pengaturan tersimpan…'))
+        self.status.setObjectName('settingsStatus')
+        actions.addWidget(self.status)
         row = QHBoxLayout()
         row.setSpacing(8)
-        self.save_button = QPushButton(self.text('Save this form', 'Simpan formulir ini'))
-        self.save_button.setProperty("variant", "primary")
-        self.reload_button = QPushButton(self.text('Reload this form', 'Muat ulang formulir ini'))
-        self.cancel_button = QPushButton(self.text('Discard this draft', 'Buang perubahan formulir ini'))
-        self.cancel_button.setProperty("variant", "subtle")
-        self.close_button = QPushButton(self.text('Close', 'Tutup'))
-        self.retry_button = QPushButton(self.text('Retry cleanup', 'Coba pembersihan lagi'))
-        self.retry_button.setProperty("variant", "subtle")
-        for button in (self.save_button, self.reload_button, self.cancel_button, self.retry_button):
-            row.addWidget(button)
+        self.save_button = QPushButton()
+        self.reload_button = QPushButton()
+        self.cancel_button = QPushButton()
+        self.close_button = QPushButton()
+        self.retry_button = QPushButton()
+        self.save_button.setProperty('variant', 'primary')
+        self.reload_button.setProperty('variant', 'subtle')
+        self.retry_button.setProperty('variant', 'subtle')
+        self.close_button.setProperty('variant', 'subtle')
+        row.addWidget(self.reload_button)
+        row.addWidget(self.retry_button)
         row.addStretch()
         row.addWidget(self.close_button)
-        layout.addLayout(row)
+        row.addWidget(self.cancel_button)
+        row.addWidget(self.save_button)
+        actions.addLayout(row)
+        content.addWidget(footer)
+        for key in ('save', 'cancel', 'reload', 'retry', 'close', 'test'):
+            button = getattr(self, key + '_button')
+            button.setObjectName('settings_' + key)
+            button.setAutoDefault(False)
+        self._translate_actions()
         self.save_button.clicked.connect(self.save_selected)
         self.reload_button.clicked.connect(self.reload_selected)
         self.cancel_button.clicked.connect(self.discard_selected)
@@ -262,15 +352,14 @@ class SettingsWindow(QDialog):
             raise SettingsError()
         self.language = language
         self.setWindowTitle(self.text('Amika Settings', 'Pengaturan Amika'))
-        for button, english, indonesian in (
-                (self.save_button, 'Save this form', 'Simpan formulir ini'),
-                (self.reload_button, 'Reload this form', 'Muat ulang formulir ini'),
-                (self.cancel_button, 'Discard this draft', 'Buang perubahan formulir ini'),
-                (self.close_button, 'Close', 'Tutup'),
-                (self.retry_button, 'Retry cleanup', 'Coba pembersihan lagi'),
-                (self.engines_button, 'Manage local engines…', 'Kelola mesin lokal…'),
-                (self.test_button, 'Test selected provider', 'Uji penyedia terpilih')):
-            button.setText(self.text(english, indonesian))
+        self._translate_actions()
+        self.navigation.set_language(language)
+        self._update_heading()
+        for page in self.info.values():
+            page.set_language(language)
+        if self.engine_window is not None and not self.engine_window.closed:
+            if hasattr(self.engine_window, 'set_language'):
+                self.engine_window.set_language(language)
         self.forms.set_language(language)
         for index, step in enumerate(self._steps):
             self.tabs.setTabText(index, self.text(*FORM_TITLES[step]))
@@ -278,6 +367,61 @@ class SettingsWindow(QDialog):
         for index in range(self.test_slot.count()):
             self.test_slot.setItemText(index, self.text(*SLOT_LABELS[self.test_slot.itemData(index)]))
         self._buttons()
+
+    def _translate_actions(self):
+        for button, english, indonesian in (
+                (self.save_button, 'Save changes', 'Simpan perubahan'),
+                (self.reload_button, 'Reload', 'Muat ulang'),
+                (self.cancel_button, 'Cancel', 'Batal'),
+                (self.close_button, 'Close', 'Tutup'),
+                (self.retry_button, 'Retry cleanup', 'Ulangi pembersihan')):
+            button.setText(self.text(english, indonesian))
+        self.cancel_button.setToolTip(self.text('Discard changes on this page', 'Buang perubahan di halaman ini'))
+        self.test_slot.setAccessibleName(self.text('Provider to test', 'Penyedia yang diuji'))
+
+    def _apply_theme(self, mode):
+        self.theme.set_mode(mode)
+        if self.engine_window is not None and not self.engine_window.closed:
+            if hasattr(self.engine_window, 'theme'):
+                self.engine_window.theme.set_mode(mode)
+
+    def _update_icons(self):
+        self.navigation.update_icons(self.theme.colors)
+
+    def _update_heading(self):
+        title, description, _ = PAGES[self._page]
+        self.heading.setText(self.text(*title))
+        self.description.setText(self.text(*description))
+
+    def _navigate(self, page):
+        if page == 'engines':
+            self.open_engines()
+            return
+        if page in self.info:
+            if self._pending is not None and self._pending['operation'] == 'test':
+                self._form_changed(self._pending['step'])
+            self._page = page
+            self.pages.setCurrentIndex(1 + tuple(self.info).index(page))
+            if self.info[page].tray is not None:
+                self.info[page].tray.refresh()
+            self._update_heading()
+            self._update_icons()
+            self._buttons()
+            return
+        index = self._steps.index(page)
+        if index == self.tabs.currentIndex() and self._page != page:
+            self._tab_changed()
+        else:
+            self.tabs.setCurrentIndex(index)
+        query = self.search.text().strip().casefold()
+        if query and page == 'vision' and query not in ('camera', 'kamera', 'vision'):
+            self.vision_form.vision_advanced.toggle.setChecked(True)
+        if query and page == 'pap':
+            form = self.forms.form('pap')
+            if query in ('account', 'akun', 'cloudflare', 'token'):
+                form.cloud_options.toggle.setChecked(True)
+            elif query in ('workflow', 'alur', 'reference', 'referensi', 'json', 'files', 'berkas'):
+                form.file_options.toggle.setChecked(True)
 
     def open_engines(self):
         if self._closing:
@@ -299,11 +443,27 @@ class SettingsWindow(QDialog):
             from .engine_settings_window import EngineSettingsWindow
             factory = self._engine_window_factory or EngineSettingsWindow
             self.engine_window = factory(self.paths, self, language=self.language)
+            if hasattr(self.engine_window, 'settings_saved'):
+                self.engine_window.settings_saved.connect(self._engine_storage_saved)
             self._engine_owners.append(self.engine_window)
         self.engine_window.show()
         self.engine_window.raise_()
         self.engine_window.activateWindow()
         return True
+
+    def _engine_storage_saved(self, document):
+        if self._closing or document['version'] <= self.document['version']:
+            return
+        self.document = deepcopy(document)
+        self._refresh_clean_forms(document)
+        self.saved.emit(deepcopy(document))
+
+    def _refresh_clean_forms(self, document, *, skip=None):
+        for step in self._settings_steps:
+            form = self.forms.form(step)
+            if step != skip and not form.dirty:
+                form.load(document)
+                self._versions[step] = document['version']
 
     @property
     def ready(self):
@@ -322,6 +482,11 @@ class SettingsWindow(QDialog):
         return self._steps[self.tabs.currentIndex()]
 
     def _tab_changed(self, *_):
+        self.pages.setCurrentWidget(self.tabs)
+        self._page = self.selected_step()
+        self.navigation.activate(self._page)
+        self._update_heading()
+        self._update_icons()
         if self._pending is not None and self._pending['operation'] == 'test':
             self._form_changed(self._pending['step'])
         self.test_slot.clear()
@@ -331,15 +496,20 @@ class SettingsWindow(QDialog):
         self._buttons()
 
     def _buttons(self):
+        editing = self._page not in self.info
+        for widget in (self.save_button, self.cancel_button, self.reload_button, self.retry_button):
+            widget.setVisible(editing)
         avatar = self.selected_step() == 'avatar'
+        self.tests.setVisible(editing and (avatar or self.test_slot.count() > 0))
         active = self.ready and not self.busy and (not avatar or self._avatar_ready)
-        self.save_button.setEnabled(active)
+        self.save_button.setEnabled(active and editing)
         self.reload_button.setEnabled(not self._closing and not self.busy)
-        self.cancel_button.setEnabled(active)
+        self.cancel_button.setEnabled(active and editing)
         self.test_button.setText(self.text('Validate selected avatar', 'Validasi avatar terpilih') if avatar
                                  else self.text('Test selected provider', 'Uji penyedia terpilih'))
         self.test_button.setEnabled(active and (avatar or self.test_slot.count() > 0))
-        self.test_slot.setVisible(not avatar)
+        self.test_slot.setVisible(self.test_slot.count() > 0)
+        self.test_button.setVisible(avatar or self.test_slot.count() > 0)
         self.close_button.setEnabled(not self._closing)
         recovering_avatar = (avatar and self._pending is None and self._avatar_pending is None
                              and not getattr(self.avatar_runtime, 'work_pending', self.avatar_runtime.busy))
@@ -477,11 +647,7 @@ class SettingsWindow(QDialog):
             if self._closing:
                 return
             if request['operation'] == 'retry_cleanup':
-                for step in self._settings_steps:
-                    target = self.forms.form(step)
-                    if not target.dirty:
-                        target.load(document)
-                        self._versions[step] = document['version']
+                self._refresh_clean_forms(document)
                 self.status.setText(self.text('Cleanup completed. Drafts were preserved.',
                                               'Pembersihan selesai. Perubahan formulir dipertahankan.'))
                 return
@@ -489,20 +655,12 @@ class SettingsWindow(QDialog):
                 if request['step'] == 'language' and current:
                     self.set_language(document['ui']['language'])
             if request['initial'] or not was_ready:
-                for step in self._settings_steps:
-                    target = self.forms.form(step)
-                    if not target.dirty:
-                        target.load(document)
-                        self._versions[step] = document['version']
+                self._refresh_clean_forms(document)
             else:
                 if current:
                     form.load(document)
                     self._versions[request['step']] = document['version']
-                for step in self._settings_steps:
-                    target = self.forms.form(step)
-                    if step != request['step'] and not target.dirty:
-                        target.load(document)
-                        self._versions[step] = document['version']
+                self._refresh_clean_forms(document, skip=request['step'])
             self.status.setText(self.text('Settings are saved.' if current else
                 'The submitted settings are saved. Newer drafts were preserved.',
                 'Pengaturan tersimpan.' if current else
@@ -602,6 +760,9 @@ class SettingsWindow(QDialog):
                     self._avatar_version = value['revision']
                 elif self._avatar_version is None:
                     self._avatar_version = value['revision']
+                if request['initial']:
+                    self.status.setText(self.text('Settings loaded.', 'Pengaturan dimuat.'))
+                    return
                 self.status.setText(self.text('Avatar selection is saved. Newer drafts were preserved.' if not current
                                              else 'Avatar selection is saved.',
                                              'Pilihan avatar tersimpan. Perubahan terbaru dipertahankan.' if not current

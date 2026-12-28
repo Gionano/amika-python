@@ -503,7 +503,9 @@ def validate_document(value, *, persisted=False):
         validate_slot(slot)
         if slot and slot.get("followLlm") and name not in FOLLOW_LLM_SLOTS:
             invalid()
-    object_fields(value.get("ui"), ("language",))
+    object_fields(value.get("ui"), ("language", "theme"))
+    if value["ui"].get('theme', 'system') not in ('system', 'light', 'dark'):
+        raise SettingsError()
     if value["ui"].get("language") not in ("id", "en"):
         invalid()
     if "images" in value:

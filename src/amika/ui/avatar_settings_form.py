@@ -6,10 +6,12 @@ from pathlib import PureWindowsPath
 import re
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
+from PySide6.QtWidgets import (QFileDialog, QGroupBox,
                               QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget)
 
 from amika.avatar.renderer_selection import compatibility_selection, renderer_selection
+
+from .preferences_controls import Disclosure, PreferenceCombo, PreferenceSwitch, form_layout, prepare_page
 
 
 _HASH = re.compile(r'[a-f0-9]{64}\Z')
@@ -80,7 +82,7 @@ class AvatarSettingsForm(QWidget):
 
         model_group = QGroupBox()
         self._title(model_group, 'Witch character', 'Karakter Witch')
-        model_fields = QFormLayout(model_group)
+        model_fields = form_layout(model_group)
         self.model_path = QLineEdit()
         self.avatar_path = self.model_path
         self.model_button = QPushButton()
@@ -93,15 +95,15 @@ class AvatarSettingsForm(QWidget):
 
         import_group = QGroupBox()
         self._title(import_group, 'Import an explicit selection', 'Impor pilihan eksplisit')
-        import_fields = QFormLayout(import_group)
-        self.source_kind = QComboBox()
+        import_fields = form_layout(import_group)
+        self.source_kind = PreferenceCombo()
         self.source_kind.addItem('Folder', 'folder')
         self.source_kind.addItem('ZIP archive', 'zip')
         self.source_path = QLineEdit()
         self.folder_button, self.zip_button = QPushButton(), QPushButton()
         self._label(self.folder_button, 'Choose model folder…', 'Pilih folder model…')
         self._label(self.zip_button, 'Choose ZIP…', 'Pilih ZIP…')
-        self.candidates = QComboBox()
+        self.candidates = PreferenceCombo()
         self.discover_button, self.import_button = QPushButton(), QPushButton()
         self._label(self.discover_button, 'Find model candidates', 'Cari kandidat model')
         self._label(self.import_button, 'Import selected model', 'Impor model terpilih')
@@ -119,12 +121,15 @@ class AvatarSettingsForm(QWidget):
         self.source_path.textChanged.connect(self._source_edited)
         self.source_kind.currentIndexChanged.connect(self._source_edited)
         self.candidates.currentIndexChanged.connect(self._edited)
-        layout.addWidget(import_group)
+        self.import_options = Disclosure('')
+        self._label(self.import_options.toggle, 'Import a Witch model', 'Impor model Witch')
+        self.import_options.body.addWidget(import_group)
+        layout.addWidget(self.import_options)
 
         renderer_group = QGroupBox()
         self._title(renderer_group, 'Avatar renderer', 'Perender avatar')
-        renderer_fields = QFormLayout(renderer_group)
-        self.backend = QComboBox()
+        renderer_fields = form_layout(renderer_group)
+        self.backend = PreferenceCombo()
         self.renderer_choice = self.backend
         self.backend.addItem('Automatic (GPU or CPU)', 'legacy')
         self.backend.addItem('Native Core', 'native-core')
@@ -132,12 +137,12 @@ class AvatarSettingsForm(QWidget):
         self.core_dll, self.core_sha256 = QLineEdit(), QLineEdit()
         self.shader_directory, self.bank_directory = QLineEdit(), QLineEdit()
         self.shader_dir = self.shader_directory
-        self.avatar_profile = QComboBox()
+        self.avatar_profile = PreferenceCombo()
         self.avatar_profile.addItem('Witch', 'witch')
-        self.body_mode = QComboBox()
+        self.body_mode = PreferenceCombo()
         self.body_mode.addItem('Full', 'full')
         self.body_mode.addItem('Half', 'half')
-        self.show_wings = QCheckBox()
+        self.show_wings = PreferenceSwitch()
         self.show_wings.setChecked(True)
         self._label(self.show_wings, 'Show wings when supported', 'Tampilkan sayap jika didukung')
         self.core_button, self.shader_button, self.bank_button = QPushButton(), QPushButton(), QPushButton()
@@ -178,12 +183,14 @@ class AvatarSettingsForm(QWidget):
         note.setWordWrap(True)
         self._label(note, 'Discovery and validation use owned workers. Saving or importing does not establish native rendering or redistribution permission.',
                     'Pencarian dan validasi memakai pekerja milik aplikasi. Menyimpan atau mengimpor tidak membuktikan perenderan native atau izin distribusi.')
+        note.setProperty('role', 'subtle')
         layout.addWidget(note)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
         layout.addStretch()
+        prepare_page(self)
         self.load({'avatar_path': '', 'renderer': {'backend': 'legacy'}, 'revision': None, 'progress': {}})
         self.set_language(language)
 

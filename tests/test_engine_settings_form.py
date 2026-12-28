@@ -79,8 +79,7 @@ def form():
 
 
 def accept(widget):
-    for _, checkbox in widget._licenses:
-        checkbox.setChecked(True)
+    widget.license_consent.setChecked(True)
     widget.download_consent.setChecked(True)
 
 
@@ -131,6 +130,27 @@ def test_install_requires_exact_license_and_download_consents_for_current_digest
     assert not form.install_button.isEnabled() and form.cancel_button.isEnabled()
 
 
+def test_pause_waits_for_worker_then_resumes_the_same_approved_plan(form):
+    assert form.set_plan(wire())
+    accept(form)
+    assert form.request_install() and not form.pause()
+    first = form.runtime.calls[-1]
+    form.runtime.event.emit(dict(request_id='1', operation='install', status='progress',
+        value=dict(phase='downloading', component_id='runtime', downloaded_bytes=5, total_bytes=20,
+                   bytes_per_second=3, eta_seconds=5)))
+    assert form.transfer.bar.value() == 25 and '00:05' in form.transfer.details.text()
+    assert form.pause_button.isEnabled() and form.pause()
+    assert not form.pause_button.isEnabled() and not form.pause() and not form.request_install()
+    form.runtime.complete('cancelled', code='CANCELLED')
+    assert form.transfer.phase.text().startswith('Paused') and form.transfer.bar.value() == 25
+    assert form.install_button.text() == 'Resume' and form.request_install()
+    assert form.runtime.calls == [first, first]
+    form.runtime.complete('failed', code='FAILED')
+    assert form.install_button.text() == 'Retry'
+    assert form.request_plan() and not form.download_consent.isChecked()
+    assert not form.license_consent.isChecked() and not form.request_install()
+
+
 def test_bundled_terms_show_the_reviewed_text_and_reject_altered_projection(form):
     terms = 'Exact fixture terms\r\nSecond line.\r\n'
     raw = terms.encode('utf-8')
@@ -142,7 +162,8 @@ def test_bundled_terms_show_the_reviewed_text_and_reject_altered_projection(form
     value = plan_snapshot(plan, bundled_terms=terms)
     assert form.set_plan(value)
     assert 'Exact fixture terms\nSecond line.' in form.summary.toPlainText()
-    assert any('License text is in the summary' in box.text() for _, box in form._licenses)
+    assert 'Exact fixture terms' in form.license_area.toPlainText()
+    assert form.license_area.isReadOnly() and not form.license_options.toggle.isChecked()
     accept(form)
     assert not form.install_button.isEnabled()
     modified = deepcopy(value)
@@ -157,7 +178,7 @@ def test_every_review_resets_consent_even_for_the_same_digest(form):
     assert form.install_button.isEnabled()
     assert form.set_plan(value)
     assert not form.download_consent.isChecked()
-    assert all(not checkbox.isChecked() for _, checkbox in form._licenses)
+    assert not form.license_consent.isChecked()
     assert not form.install_button.isEnabled()
 
 
@@ -241,7 +262,8 @@ def test_admitted_installation_has_no_startup_or_device_acceptance_claim(form):
     assert form.set_plan(wire())
     accept(form)
     assert form.request_install()
-    form.runtime.complete(value={'kind': 'installation', 'installed': True})
+    form.runtime.complete(value={'kind': 'installation', 'installed': True, 'engine': 'sdcpp',
+                                 'operation': 'install', 'digest': form.plan['digest']})
     assert 'files and receipts were verified' in form.status.text()
     assert 'startup is a separate check' in form.status.text()
     assert form.runtime.calls[-1][0] == 'install'
@@ -319,7 +341,7 @@ def test_idle_recovery_without_plan_restores_review_and_clears_all_consents(form
     form.runtime.complete(value=value)
     assert form.plan['digest'] == value['digest']
     assert not form.download_consent.isChecked()
-    assert all(not checkbox.isChecked() for _, checkbox in form._licenses)
+    assert not form.license_consent.isChecked()
     assert not form.install_button.isEnabled() and form.inspect_button.isEnabled()
     assert 'approve its downloads again' in form.status.text()
     form.set_language('id')

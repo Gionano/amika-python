@@ -156,3 +156,36 @@ def test_settings_shutdown_reports_engine_cleanup_failure(app, tmp_path):
             host.engine_window.clean = True
         assert host.shutdown(timeout=3)
         assert dispose_probe_roots([host], cleanup_confirmed=True, application=app)
+
+
+@pytest.mark.parametrize('kind', ['settings', 'setup'])
+def test_saved_folder_refreshes_only_clean_host_drafts(app, tmp_path, kind):
+    from amika.settings.service import SettingsService
+
+    paths = AppPaths(tmp_path)
+    saved_folder = tmp_path / 'existing'
+    SettingsService(paths).set_engine_storage_dir(str(saved_folder), 0)
+    host = SettingsWindow(paths) if kind == 'settings' else SetupWindow(paths)
+    try:
+        if kind == 'settings':
+            wait(app, lambda: host.ready and not host.busy)
+            voice = host.forms.form('voice')
+            versions = host._versions
+        else:
+            wait(app, lambda: host._settings_ready and not host.avatar_runtime.busy)
+            voice = host.optional_forms.form('voice')
+            versions = host._step_versions
+        voice.checkboxes['voiceEnabled'].setChecked(True)
+        assert host.open_engines()
+        widget = host.engine_window.form
+        wait(app, lambda: widget.storage_dir == str(saved_folder) and not widget.runtime.busy)
+        assert 'GiB' in widget.storage_path_label.text()
+        assert widget.set_storage_dir(tmp_path / 'new')
+        wait(app, lambda: widget.save_storage_button.isEnabled())
+        widget.save_storage_button.click()
+        wait(app, lambda: not widget.runtime.busy)
+        assert host.document['engines']['storageDir'] == str(tmp_path / 'new')
+        assert voice.dirty and versions['voice'] == 1 and versions['hearing'] == 2
+    finally:
+        assert host.shutdown(3) if kind == 'settings' else host.shutdown_avatar_loading(3)
+        assert dispose_probe_roots([host], cleanup_confirmed=True, application=app)

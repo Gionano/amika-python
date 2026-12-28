@@ -169,9 +169,50 @@ def test_setup_page_order_contains_durable_optional_steps(windows):
     assert tuple(wizard._optional_page_ids) == ('voice', 'hearing', 'vision', 'pap', 'memory', 'privacy')
 
 
+def test_short_setup_window_scrolls_to_active_step_and_keeps_status_reachable(windows, qt_app):
+    wizard = windows('wizard')
+    wizard.resize(840, 440)
+    wizard.show()
+    qt_app.processEvents()
+    wizard.setStartId(wizard._summary_page_id)
+    wizard.restart()
+    qt_app.processEvents()
+    active = wizard._step_labels['start']
+    viewport = wizard._steps_scroll.viewport()
+    assert active.property('stepState') == 'active'
+    assert viewport.rect().contains(active.mapTo(viewport, active.rect().center()))
+    retry = wizard.retry_settings_button
+    assert retry.isVisible() and retry.parentWidget().rect().contains(retry.geometry())
+    assert retry.height() >= retry.minimumSizeHint().height()
+
+
+def test_bilingual_search_and_theme_preview_preserve_unsaved_drafts(windows):
+    dialog = windows()
+    language = select(dialog, 'language')
+    language.theme_choice.setCurrentIndex(language.theme_choice.findData('dark'))
+    assert dialog.property('darkTheme') and language.dirty
+    assert language.values()['ui']['theme'] == 'dark'
+    dialog.search.setText('Mikrofon')
+    assert not dialog.navigation.buttons['hearing'].isHidden()
+    assert dialog.navigation.buttons['personality'].isHidden()
+    dialog.search.returnPressed.emit()
+    assert dialog.selected_step() == 'hearing'
+    dialog.search.setText('cloudflare')
+    dialog.search.returnPressed.emit()
+    assert dialog.selected_step() == 'pap' and dialog.forms.form('pap').cloud_options.toggle.isChecked()
+    dialog.search.setText('no-such-category')
+    assert not dialog.navigation.empty.isHidden()
+    dialog.search.clear()
+    dialog.navigation.buttons['language'].click()
+    assert language.dirty and language.values()['ui']['theme'] == 'dark'
+    assert dialog.discard_selected() and not language.dirty
+    assert dialog.theme.mode == 'system' and 'theme' not in language.values()['ui']
+    assert [op for op, *_ in dialog.runtime.calls] == ['load']
+
+
 def test_settings_language_commit_translates_controls_without_erasing_other_drafts(windows):
     dialog = windows()
-    assert dialog._steps == ('language', 'avatar', 'voice', 'hearing', 'vision', 'pap', 'memory', 'privacy', 'providers')
+    assert dialog._steps == ('language', 'avatar', 'personality', 'voice', 'hearing', 'vision', 'pap', 'memory', 'privacy', 'providers')
     voice = dialog.forms.form('voice')
     voice.checkboxes['voiceEnabled'].setChecked(True)
     revision = voice.revision
@@ -184,12 +225,50 @@ def test_settings_language_commit_translates_controls_without_erasing_other_draf
     value['document']['ui']['language'] = 'en'
     dialog.runtime.complete(value)
     dialog.tick()
-    assert dialog.language == 'en' and dialog.save_button.text() == 'Save this form'
+    assert dialog.language == 'en' and dialog.save_button.text() == 'Save changes'
     assert voice.dirty and voice.revision == revision and dialog._versions['voice'] == 0
     assert dialog.test_slot.count() == 0
     dialog.set_language('id')
-    assert dialog.tabs.tabText(0) == 'Bahasa' and dialog.save_button.text() == 'Simpan formulir ini'
+    assert dialog.tabs.tabText(0) == 'Bahasa' and dialog.save_button.text() == 'Simpan perubahan'
     assert voice.dirty and voice.revision == revision
+
+
+def test_personality_save_discard_and_reset_reach_open_chat_only_on_commit(windows):
+    wizard, dialog = windows('wizard'), windows()
+    received = []
+    wizard._chat_owners.append(SimpleNamespace(apply_settings=received.append))
+    dialog.saved.connect(wizard._settings_editor_saved)
+    try:
+        form = select(dialog, 'personality')
+        form.mode_choice.setCurrentIndex(form.mode_choice.findData('structured'))
+        form.character_name.setText('Mina')
+        dialog.set_language('id')
+        assert dialog.tabs.tabText(dialog.tabs.currentIndex()) == 'Kepribadian'
+        assert form.dirty and form.character_name.text() == 'Mina'
+        dialog.discard_selected()
+        assert not form.dirty and form.mode_choice.currentData() == 'default'
+        assert not received
+
+        form.mode_choice.setCurrentIndex(form.mode_choice.findData('custom'))
+        form.custom_system_prompt.setPlainText('Mina.\nKeep it short.')
+        form.custom_surface_prompt.setPlainText('Mina here.')
+        for version, expected in enumerate(({
+                'mode': 'custom', 'customSystemPrompt': 'Mina.\nKeep it short.',
+                'customSurfacePrompt': 'Mina here.'}, {'mode': 'default'}), start=1):
+            if version == 2:
+                form.reset_button.click()
+            assert dialog.save_selected()
+            _, payload, _ = dialog.runtime.calls[-1]
+            assert payload == dict(step='personality', values={'personality': expected},
+                                   expected_version=version - 1, complete=False)
+            assert len(received) == version - 1
+            value = snapshot(version)
+            value['document']['personality'] = expected
+            dialog.runtime.complete(value)
+            dialog.tick()
+            assert received[-1]['personality'] == expected and not form.dirty
+    finally:
+        wizard._chat_owners.clear()
 
 
 def test_setup_language_translation_preserves_renderer_draft_revision(windows):

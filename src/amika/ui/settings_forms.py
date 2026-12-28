@@ -4,9 +4,12 @@ from copy import deepcopy
 import json
 
 from PySide6.QtCore import QObject, QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-                              QGroupBox, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
-                              QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
+                              QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+                              QSlider, QSpinBox, QVBoxLayout, QWidget)
+
+from .preferences_controls import (Card, Disclosure, PreferenceCombo, PreferenceSwitch, Segments,
+                                   form_layout, prepare_page)
 
 from amika.desktop.capture import MAX_DIMENSION
 from amika.providers.registry import CAPABILITIES, SLOT_CAPABILITIES
@@ -161,7 +164,7 @@ class ProviderEditor(QGroupBox):
         super().__init__(title or _text(language, 'Provider', 'Penyedia'), parent)
         self.language = language
         self.profile_id = QLineEdit()
-        self.adapter = QComboBox()
+        self.adapter = PreferenceCombo()
         for name in adapters:
             self.adapter.addItem(name, name)
         self.base_url = QLineEdit(DEFAULT_URLS[self.adapter.currentData()])
@@ -170,14 +173,17 @@ class ProviderEditor(QGroupBox):
         self.api_key = QLineEdit()
         self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.delete_key = QCheckBox(_text(language, 'Delete saved credential', 'Hapus kredensial tersimpan'))
-        layout = QFormLayout(self)
+        layout = form_layout(self)
         for title, field in ((('Profile ID', 'ID profil'), self.profile_id),
                              (('Adapter', 'Adaptor'), self.adapter),
                              (('Provider URL', 'Alamat penyedia'), self.base_url),
-                             (('Advanced profile JSON', 'JSON profil lanjutan'), self.extra),
                              (('API key (blank keeps saved)', 'Kunci API (kosong mempertahankan)'), self.api_key)):
             layout.addRow(_text(language, *title), field)
-        layout.addRow(self.delete_key)
+        self.advanced = Disclosure(_text(language, 'Advanced profile settings', 'Pengaturan profil lanjutan'))
+        self.advanced.body.addWidget(QLabel(_text(language, 'Advanced profile JSON', 'JSON profil lanjutan')))
+        self.advanced.body.addWidget(self.extra)
+        self.advanced.body.addWidget(self.delete_key)
+        layout.addRow(self.advanced)
         for field in (self.profile_id, self.base_url, self.api_key):
             field.textChanged.connect(self.changed)
         self.adapter.currentIndexChanged.connect(self._adapter_changed)
@@ -234,7 +240,7 @@ class SlotEditor(QGroupBox):
         super().__init__(_text(language, *SLOT_LABELS[slot]), parent)
         self.slot = slot
         self.language = language
-        self.mode = QComboBox()
+        self.mode = PreferenceCombo()
         self.mode._localized_choices = True
         choices = [(('Keep current configuration', 'Pertahankan konfigurasi'), 'unchanged'),
                    (('Use saved provider', 'Gunakan penyedia tersimpan'), 'saved'),
@@ -244,7 +250,7 @@ class SlotEditor(QGroupBox):
         choices.append((('Disable slot', 'Nonaktifkan slot'), 'disabled'))
         for title, value in choices:
             self.mode.addItem(_text(language, *title), value)
-        self.profile = QComboBox()
+        self.profile = PreferenceCombo()
         required = SLOT_CAPABILITIES[slot]
         adapters = ('openaiCompatible', 'anthropicNative') if slot == 'vision' else (
             ('openaiCompatible',) if slot == 'stt' else tuple(name for name in ADAPTER_NAMES if CAPABILITIES[name].get(required)))
@@ -255,23 +261,27 @@ class SlotEditor(QGroupBox):
         self.params, self.timeouts = QPlainTextEdit('{}'), QPlainTextEdit('{}')
         self.params.setMaximumHeight(100)
         self.timeouts.setMaximumHeight(75)
-        form = QFormLayout()
+        self.fields = form = form_layout()
         form.addRow(_text(language, 'Configuration', 'Konfigurasi'), self.mode)
         form.addRow(_text(language, 'Saved provider', 'Penyedia tersimpan'), self.profile)
         form.addRow(_text(language, 'Model', 'Model'), self.model)
         self.progressive_playback = None
         if slot == 'tts':
-            self.progressive_playback = QCheckBox(_text(language, 'Start playback earlier', 'Putar audio lebih awal'))
+            self.progressive_playback = PreferenceSwitch(_text(language, 'Start playback earlier', 'Putar audio lebih awal'))
             form.addRow(self.progressive_playback)
             self.progressive_playback.toggled.connect(self._set_progressive_playback)
             self.profile.currentIndexChanged.connect(self._sync_progressive_playback)
             self.adapter.currentIndexChanged.connect(self._sync_progressive_playback)
             self.params.textChanged.connect(self._sync_progressive_playback)
-        form.addRow(_text(language, 'Parameters JSON', 'JSON parameter'), self.params)
-        form.addRow(_text(language, 'Timeouts JSON (ms)', 'JSON batas waktu (ms)'), self.timeouts)
+        self.advanced = Disclosure(_text(language, 'Advanced options', 'Opsi lanjutan'))
+        advanced_form = form_layout()
+        advanced_form.addRow(_text(language, 'Parameters JSON', 'JSON parameter'), self.params)
+        advanced_form.addRow(_text(language, 'Timeouts JSON (ms)', 'JSON batas waktu (ms)'), self.timeouts)
+        self.advanced.body.addLayout(advanced_form)
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(self.provider)
+        layout.addWidget(self.advanced)
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.profile.currentIndexChanged.connect(self.changed)
         self.model.textChanged.connect(self.changed)
@@ -283,6 +293,10 @@ class SlotEditor(QGroupBox):
     def _mode_changed(self, *_):
         mode = self.mode.currentData()
         self.profile.setEnabled(mode == 'saved')
+        self.fields.setRowVisible(self.profile, mode == 'saved')
+        self.fields.setRowVisible(self.model, mode in ('saved', 'edit'))
+        self.advanced.setVisible(mode in ('saved', 'edit'))
+        self.provider.setVisible(mode == 'edit')
         self.provider.setEnabled(mode == 'edit')
         for field in (self.model, self.params, self.timeouts):
             field.setEnabled(mode in ('saved', 'edit'))
@@ -382,11 +396,14 @@ class FormWidget(QWidget):
         self._document = {}
         self.checkboxes, self.slots, self.files = {}, {}, {}
         layout = QVBoxLayout(self)
+        general = Card()
+        layout.addWidget(general)
         for key in STEP_PREFERENCES[step]:
-            widget = QCheckBox(_text(language, *PREFERENCE_LABELS[key]))
+            widget = PreferenceSwitch(_text(language, *PREFERENCE_LABELS[key]))
+            widget.setObjectName(key)
             self.checkboxes[key] = widget
             widget.toggled.connect(self._edited)
-            layout.addWidget(widget)
+            general.body.addWidget(widget)
         if step in ('voice', 'hearing', 'vision'):
             if step == 'vision':
                 hint = ('Start the camera or share your screen in Vision Monitor. Configure a vision provider for image analysis.',
@@ -396,42 +413,49 @@ class FormWidget(QWidget):
                         'Menyimpan tidak memulai audio atau tangkapan. Uji penyedia dilakukan secara eksplisit.')
             label = QLabel(_text(language, *hint))
             label.setWordWrap(True)
-            layout.addWidget(label)
+            label.setProperty('role', 'hint')
+            general.body.addWidget(label)
         if step == 'pap':
             self._build_pap(layout)
         if step == 'vision':
             self._build_vision(layout)
         if step == 'memory':
-            self.managed_embedding = QCheckBox(_text(language, 'Use managed embedding when installed',
+            self.managed_embedding = PreferenceSwitch(_text(language, 'Use managed embedding when installed',
                                                      'Gunakan embedding terkelola setelah terpasang'))
-            self.embedding_device = QComboBox()
+            self.embedding_device = PreferenceCombo()
             for value in ('auto', 'cpu', 'cuda'):
                 self.embedding_device.addItem(value, value)
-            layout.addWidget(self.managed_embedding)
-            form = QFormLayout()
+            general.body.addWidget(self.managed_embedding)
+            form = form_layout()
             form.addRow(_text(language, 'Embedding device', 'Perangkat embedding'), self.embedding_device)
-            layout.addLayout(form)
+            general.body.addLayout(form)
             self.managed_embedding.toggled.connect(self._edited)
             self.embedding_device.currentIndexChanged.connect(self._edited)
             note = QLabel(_text(language, 'This selection installs no engine or model.', 'Pilihan ini tidak memasang mesin atau model.'))
-            layout.addWidget(note)
+            note.setWordWrap(True)
+            note.setProperty('role', 'subtle')
+            general.body.addWidget(note)
         if step == 'providers':
-            self.edit_profile = QCheckBox(_text(language, 'Edit standalone provider', 'Ubah penyedia mandiri'))
-            self.profile_choice = QComboBox()
+            self.edit_profile = PreferenceSwitch(_text(language, 'Edit standalone provider', 'Ubah penyedia mandiri'))
+            self.profile_choice = PreferenceCombo()
             self.provider_editor = ProviderEditor(self, language)
-            layout.addWidget(self.edit_profile)
-            layout.addWidget(self.profile_choice)
-            layout.addWidget(self.provider_editor)
+            general.body.addWidget(self.edit_profile)
+            general.body.addWidget(self.profile_choice)
+            general.body.addWidget(self.provider_editor)
+            self.profile_choice.hide()
+            self.provider_editor.hide()
             self.edit_profile.toggled.connect(self._standalone_enabled)
             self.profile_choice.currentIndexChanged.connect(self._standalone_selected)
             self.provider_editor.changed.connect(self._edited)
             self.provider_editor.setEnabled(False)
         for slot in STEP_SLOTS[step]:
             widget = SlotEditor(slot, self, language)
+            widget.setObjectName('slot_' + slot)
             self.slots[slot] = widget
             widget.changed.connect(self._edited)
             layout.addWidget(widget)
         layout.addStretch()
+        prepare_page(self)
         self.load({})
 
     @property
@@ -484,9 +508,10 @@ class FormWidget(QWidget):
             self.changed.emit(self.revision)
 
     def _build_vision(self, layout):
-        camera_form = QFormLayout()
+        camera_card = Card()
+        camera_form = form_layout()
         self._camera_choices = None
-        self.preferred_camera = QComboBox()
+        self.preferred_camera = PreferenceCombo()
         self.preferred_camera.currentIndexChanged.connect(self._edited)
         self.find_cameras = QPushButton(_text(self.language, 'Find cameras', 'Cari kamera'))
         self.camera_status = QLabel()
@@ -494,11 +519,15 @@ class FormWidget(QWidget):
         camera_form.addRow(_text(self.language, 'Preferred camera', 'Kamera pilihan'), self.preferred_camera)
         camera_form.addRow(self.find_cameras)
         camera_form.addRow(self.camera_status)
-        layout.addLayout(camera_form)
+        camera_card.body.addLayout(camera_form)
+        layout.addWidget(camera_card)
+        self.vision_advanced = Disclosure(_text(self.language, 'Advanced capture settings', 'Pengaturan tangkapan lanjutan'))
+        layout.addWidget(self.vision_advanced)
+        layout = self.vision_advanced.body
 
         region_group = QGroupBox(_text(self.language, 'Default screen region (physical pixels)',
                                       'Area layar bawaan (piksel fisik)'))
-        region_form = QFormLayout(region_group)
+        region_form = form_layout(region_group)
         self.screen_region = []
         for index, label in enumerate((('Left', 'Kiri'), ('Top', 'Atas'),
                                        ('Width', 'Lebar'), ('Height', 'Tinggi'))):
@@ -546,7 +575,7 @@ class FormWidget(QWidget):
 
     def _build_vision_controls(self, layout, title, fields):
         group = QGroupBox(_text(self.language, *title))
-        form = QFormLayout(group)
+        form = form_layout(group)
         for key, (default, low, high) in fields.items():
             if type(default) is float:
                 spin = QDoubleSpinBox()
@@ -558,28 +587,46 @@ class FormWidget(QWidget):
             spin.setRange(low, high)
             spin.valueChanged.connect(self._edited)
             self.vision_controls[key] = spin
-            form.addRow(_text(self.language, *VISION_CONTROL_LABELS[key]), spin)
+            title = _text(self.language, *VISION_CONTROL_LABELS[key])
+            if key in ('screenJpegQuality', 'webcamJpegQuality'):
+                slider = QSlider(Qt.Orientation.Horizontal)
+                slider.setObjectName(key + 'Slider')
+                slider.setRange(low, high)
+                slider.setValue(spin.value())
+                slider.setSingleStep(spin.singleStep())
+                slider.setAccessibleName(title)
+                spin.valueChanged.connect(slider.setValue)
+                slider.valueChanged.connect(spin.setValue)
+                row = QHBoxLayout()
+                row.addWidget(slider, 1)
+                row.addWidget(spin)
+                form.addRow(title, row)
+            else:
+                form.addRow(title, spin)
         layout.addWidget(group)
 
     def _build_pap(self, layout):
-        self.provider = QComboBox()
+        self.provider = PreferenceCombo()
         self.provider._localized_choices = True
         for title, value in ((('Local auto', 'Lokal otomatis'), 'auto'),
                              (('External ComfyUI', 'ComfyUI eksternal'), 'comfyui'),
                              (('Managed ComfyUI', 'ComfyUI terkelola'), 'comfyui-managed'),
                              (('sd.cpp', 'sd.cpp'), 'sdcpp'), (('Cloudflare', 'Cloudflare'), 'cloud')):
             self.provider.addItem(_text(self.language, *title), value)
-        self.preset = QComboBox()
+        self.preset = PreferenceCombo()
         for value in ('cepat', 'kualitas', 'hemat'):
             self.preset.addItem(value, value)
         self.comfy_url = QLineEdit('http://127.0.0.1:8000')
-        self.allow_lan = QCheckBox(_text(self.language, 'Allow selected LAN endpoint', 'Izinkan alamat LAN terpilih'))
+        self.allow_lan = PreferenceSwitch(_text(self.language, 'Allow selected LAN endpoint', 'Izinkan alamat LAN terpilih'))
         self.daily_limit, self.cooldown_ms, self.max_queue = QSpinBox(), QSpinBox(), QSpinBox()
         for widget, high, value in ((self.daily_limit, 10000, 20), (self.cooldown_ms, 86400000, 60000), (self.max_queue, 32, 1)):
             widget.setRange(0, high)
             widget.setValue(value)
             widget.valueChanged.connect(self._edited)
-        form = QFormLayout()
+        basic = Card()
+        layout.addWidget(basic)
+        form = form_layout()
+        basic.body.addLayout(form)
         for title, field in ((('Provider', 'Penyedia'), self.provider), (('Preset', 'Preset'), self.preset),
                              (('ComfyUI URL', 'Alamat ComfyUI'), self.comfy_url),
                              (('Daily limit', 'Batas harian'), self.daily_limit),
@@ -587,6 +634,10 @@ class FormWidget(QWidget):
                              (('Queued jobs', 'Pekerjaan antrean'), self.max_queue)):
             form.addRow(_text(self.language, *title), field)
         form.addRow(self.allow_lan)
+        self.file_options = Disclosure(_text(self.language, 'Model and workflow files', 'Berkas model dan alur kerja'))
+        basic.body.addWidget(self.file_options)
+        form = form_layout()
+        self.file_options.body.addLayout(form)
         for key, title in (('cardPath', ('Character card JSON', 'JSON kartu karakter')),
                            ('referencePath', ('Reference image', 'Gambar referensi')),
                            ('workflowPath', ('Workflow JSON', 'JSON alur kerja')),
@@ -595,8 +646,14 @@ class FormWidget(QWidget):
             self.files[key] = field
             button.clicked.connect(lambda checked=False, name=key: self.choose_file(name))
             field.textChanged.connect(self._edited)
-            form.addRow(_text(self.language, *title), field)
-            form.addRow(button)
+            row = QHBoxLayout()
+            row.addWidget(field, 1)
+            row.addWidget(button)
+            form.addRow(_text(self.language, *title), row)
+        self.cloud_options = Disclosure(_text(self.language, 'Cloudflare settings', 'Pengaturan Cloudflare'))
+        basic.body.addWidget(self.cloud_options)
+        form = form_layout()
+        self.cloud_options.body.addLayout(form)
         self.cloud_account = QLineEdit()
         self.cloud_token = QLineEdit()
         self.cloud_token.setEchoMode(QLineEdit.EchoMode.Password)
@@ -604,17 +661,22 @@ class FormWidget(QWidget):
         form.addRow(_text(self.language, 'Cloudflare account', 'Akun Cloudflare'), self.cloud_account)
         form.addRow(_text(self.language, 'Cloudflare token (blank keeps saved)', 'Token Cloudflare (kosong mempertahankan)'), self.cloud_token)
         form.addRow(self.delete_cloud_token)
-        layout.addLayout(form)
         note = QLabel(_text(self.language, 'Managed engines are not installed by saving. Cloud is selected explicitly.',
                              'Menyimpan tidak memasang mesin terkelola. Cloud dipilih secara eksplisit.'))
         note.setWordWrap(True)
-        layout.addWidget(note)
+        note.setProperty('role', 'subtle')
+        basic.body.addWidget(note)
+        self.provider.currentIndexChanged.connect(self._show_cloud_options)
         for widget in (self.provider, self.preset):
             widget.currentIndexChanged.connect(self._edited)
         for widget in (self.comfy_url, self.cloud_account, self.cloud_token):
             widget.textChanged.connect(self._edited)
         self.allow_lan.toggled.connect(self._edited)
         self.delete_cloud_token.toggled.connect(self._edited)
+
+    def _show_cloud_options(self, *_):
+        if self.provider.currentData() == 'cloud':
+            self.cloud_options.toggle.setChecked(True)
 
     def choose_file(self, key):
         pattern = 'Images (*.png *.jpg *.jpeg *.webp)' if key == 'referencePath' else 'JSON (*.json)'
@@ -623,6 +685,8 @@ class FormWidget(QWidget):
             self.files[key].setText(selected)
 
     def _standalone_enabled(self, enabled):
+        self.provider_editor.setVisible(enabled)
+        self.profile_choice.setVisible(enabled)
         self.provider_editor.setEnabled(enabled)
         self._edited()
 
@@ -729,6 +793,243 @@ class FormWidget(QWidget):
             self.delete_cloud_token.setChecked(False)
         elif self.step == 'providers':
             self.provider_editor.clear_secrets()
+
+
+class PersonalityForm(QWidget):
+    """Native editor for companion personality (default, guided, or advanced prompt)."""
+
+    changed = Signal(int)
+
+    def __init__(self, parent=None, language='en'):
+        super().__init__(parent)
+        self.step = 'personality'
+        self.language = language
+        self.revision = 0
+        self.dirty = False
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        mode_card = Card()
+        layout.addWidget(mode_card)
+        self.mode_label = QLabel()
+        self.mode_label.setProperty('role', 'title')
+        self.mode_choice = PreferenceCombo()
+        self.mode_choice.addItem('', 'default')
+        self.mode_choice.addItem('', 'structured')
+        self.mode_choice.addItem('', 'custom')
+        mode_controls = QHBoxLayout()
+        self.reset_button = QPushButton()
+        self.reset_button.clicked.connect(self.reset_to_default)
+        mode_controls.addWidget(self.mode_label, 1)
+        self.reset_button.setProperty('variant', 'subtle')
+        mode_controls.addWidget(self.reset_button)
+        mode_card.body.addLayout(mode_controls)
+        self.segments = Segments(self.mode_choice, ('Default', 'Guided', 'Advanced'))
+        mode_card.body.addWidget(self.segments)
+
+        self.mode_hint = QLabel()
+        self.mode_hint.setWordWrap(True)
+        self.mode_hint.setTextFormat(Qt.TextFormat.PlainText)
+        self.mode_hint.setProperty('role', 'hint')
+        mode_card.body.addWidget(self.mode_hint)
+
+        self.structured_group = QGroupBox()
+        s_form = form_layout(self.structured_group)
+        self.character_name = QLineEdit()
+        self.character_name.setMaxLength(64)
+        self.user_nickname = QLineEdit()
+        self.user_nickname.setMaxLength(64)
+        self.relationship = QLineEdit()
+        self.relationship.setMaxLength(256)
+        self.description = QPlainTextEdit()
+        self.description.setFixedHeight(78)
+        self.speaking_style = QPlainTextEdit()
+        self.speaking_style.setFixedHeight(66)
+        self.interests = QLineEdit()
+        self.interests.setMaxLength(500)
+        self.custom_instructions = QPlainTextEdit()
+        self.custom_instructions.setFixedHeight(78)
+        self._structured_labels = {
+            'characterName': QLabel(),
+            'userNickname': QLabel(),
+            'relationship': QLabel(),
+            'description': QLabel(),
+            'speakingStyle': QLabel(),
+            'interests': QLabel(),
+            'customInstructions': QLabel(),
+        }
+        s_form.addRow(self._structured_labels['characterName'], self.character_name)
+        s_form.addRow(self._structured_labels['userNickname'], self.user_nickname)
+        s_form.addRow(self._structured_labels['relationship'], self.relationship)
+        s_form.addRow(self._structured_labels['description'], self.description)
+        s_form.addRow(self._structured_labels['speakingStyle'], self.speaking_style)
+        s_form.addRow(self._structured_labels['interests'], self.interests)
+        s_form.addRow(self._structured_labels['customInstructions'], self.custom_instructions)
+        layout.addWidget(self.structured_group)
+
+        self.custom_group = QGroupBox()
+        c_form = form_layout(self.custom_group)
+        self.custom_system_label = QLabel()
+        self.custom_system_prompt = QPlainTextEdit()
+        self.custom_system_prompt.setFixedHeight(160)
+        self.custom_surface_label = QLabel()
+        self.custom_surface_prompt = QPlainTextEdit()
+        self.custom_surface_prompt.setFixedHeight(76)
+        self.protocol_note = QLabel()
+        self.protocol_note.setWordWrap(True)
+        self.protocol_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.protocol_note.setProperty('role', 'hint')
+        c_form.addRow(self.custom_system_label, self.custom_system_prompt)
+        c_form.addRow(self.custom_surface_label, self.custom_surface_prompt)
+        c_form.addRow(self.protocol_note)
+        layout.addWidget(self.custom_group)
+
+        layout.addStretch()
+
+        self.mode_choice.currentIndexChanged.connect(self._mode_changed)
+        for widget in (self.character_name, self.user_nickname, self.relationship, self.interests):
+            widget.textChanged.connect(self._edited)
+        for widget in (self.description, self.speaking_style, self.custom_instructions,
+                       self.custom_system_prompt, self.custom_surface_prompt):
+            widget.textChanged.connect(self._edited)
+        self.set_language(language)
+        prepare_page(self)
+        self._sync_mode_visibility()
+
+    def _mode_changed(self, *_):
+        self._sync_mode_visibility()
+        self._edited()
+
+    def _sync_mode_visibility(self):
+        self.segments.sync()
+        mode = self.mode_choice.currentData() or 'default'
+        self.structured_group.setVisible(mode == 'structured')
+        self.custom_group.setVisible(mode == 'custom')
+
+    def _edited(self, *_):
+        self.revision += 1
+        self.dirty = True
+        self.changed.emit(self.revision)
+
+    def reset_to_default(self):
+        blockers = [
+            QSignalBlocker(w) for w in (
+                self.mode_choice, self.character_name, self.user_nickname, self.relationship,
+                self.description, self.speaking_style, self.interests, self.custom_instructions,
+                self.custom_system_prompt, self.custom_surface_prompt,
+            )
+        ]
+        try:
+            self.mode_choice.setCurrentIndex(self.mode_choice.findData('default'))
+            for w in (self.character_name, self.user_nickname, self.relationship, self.interests):
+                w.setText('')
+            for w in (self.description, self.speaking_style, self.custom_instructions,
+                      self.custom_system_prompt, self.custom_surface_prompt):
+                w.setPlainText('')
+        finally:
+            del blockers
+        self._sync_mode_visibility()
+        self._edited()
+
+    def load(self, document):
+        data = document.get('personality') or {}
+        mode = data.get('mode', 'default')
+        if mode not in ('default', 'structured', 'custom'):
+            raise SettingsError()
+        blockers = [
+            QSignalBlocker(w) for w in (
+                self.mode_choice, self.character_name, self.user_nickname, self.relationship,
+                self.description, self.speaking_style, self.interests, self.custom_instructions,
+                self.custom_system_prompt, self.custom_surface_prompt,
+            )
+        ]
+        try:
+            self.mode_choice.setCurrentIndex(self.mode_choice.findData(mode))
+            self.character_name.setText(data.get('characterName', ''))
+            self.user_nickname.setText(data.get('userNickname', ''))
+            self.relationship.setText(data.get('relationship', ''))
+            self.description.setPlainText(data.get('description', ''))
+            self.speaking_style.setPlainText(data.get('speakingStyle', ''))
+            self.interests.setText(data.get('interests', ''))
+            self.custom_instructions.setPlainText(data.get('customInstructions', ''))
+            self.custom_system_prompt.setPlainText(data.get('customSystemPrompt', ''))
+            self.custom_surface_prompt.setPlainText(data.get('customSurfacePrompt', ''))
+        finally:
+            del blockers
+        self._sync_mode_visibility()
+        self.revision += 1
+        self.dirty = False
+
+    def values(self):
+        mode = self.mode_choice.currentData() or 'default'
+        if mode == 'default':
+            return {'personality': {'mode': 'default'}}
+        if mode == 'structured':
+            payload = {'mode': 'structured'}
+            fields = (
+                ('characterName', self.character_name.text().strip()),
+                ('userNickname', self.user_nickname.text().strip()),
+                ('relationship', self.relationship.text().strip()),
+                ('description', self.description.toPlainText().strip()),
+                ('speakingStyle', self.speaking_style.toPlainText().strip()),
+                ('interests', self.interests.text().strip()),
+                ('customInstructions', self.custom_instructions.toPlainText().strip()),
+            )
+            for key, val in fields:
+                if val:
+                    payload[key] = val
+            return {'personality': payload}
+        payload = {'mode': 'custom'}
+        deep_text = self.custom_system_prompt.toPlainText().strip()
+        surface_text = self.custom_surface_prompt.toPlainText().strip()
+        if deep_text:
+            payload['customSystemPrompt'] = deep_text
+        if surface_text:
+            payload['customSurfacePrompt'] = surface_text
+        return {'personality': payload}
+
+    def clear_secrets(self):
+        pass
+
+    def set_language(self, language):
+        self.language = language
+        en = language == 'en'
+        self.setWindowTitle('Personality' if en else 'Kepribadian')
+        self.mode_label.setText('Personality mode' if en else 'Mode kepribadian')
+        self.segments.translate(('Default', 'Guided', 'Advanced') if en else
+                                ('Bawaan', 'Terpandu', 'Lanjutan'))
+        self.mode_choice.setItemText(0, 'Default Amika' if en else 'Amika bawaan')
+        self.mode_choice.setItemText(1, 'Guided personality' if en else 'Kepribadian terpandu')
+        self.mode_choice.setItemText(2, 'Advanced system prompt' if en else 'Prompt sistem lanjutan')
+        self.mode_hint.setText(
+            'Save this form to apply changes on the next reply. Default Amika restores the built-in personality.'
+            if en else
+            'Simpan formulir ini agar perubahan berlaku pada balasan berikutnya. Amika bawaan mengembalikan kepribadian asli.'
+        )
+        self.structured_group.setTitle('Guided personality' if en else 'Kepribadian terpandu')
+        labels = {
+            'characterName': ('Character name', 'Nama karakter'),
+            'userNickname': ('Your nickname', 'Panggilan untukmu'),
+            'relationship': ('Relationship', 'Hubungan'),
+            'description': ('Personality traits', 'Sifat & kepribadian'),
+            'speakingStyle': ('Speaking style', 'Gaya bicara'),
+            'interests': ('Interests', 'Minat & hobi'),
+            'customInstructions': ('Extra instructions', 'Instruksi tambahan'),
+        }
+        for key, (en_text, id_text) in labels.items():
+            self._structured_labels[key].setText(en_text if en else id_text)
+        self.custom_group.setTitle('Advanced system prompt' if en else 'Prompt sistem lanjutan')
+        self.custom_system_label.setText('System prompt' if en else 'Prompt sistem')
+        self.custom_surface_label.setText('Quick reaction prompt (optional)' if en else 'Prompt reaksi cepat (opsional)')
+        self.protocol_note.setText(
+            'Amika keeps its JSON emotion, vision, and safety protocol automatically.'
+            if en else
+            'Amika tetap menjaga protokol emosi JSON, vision, dan keamanan secara otomatis.'
+        )
+        self.reset_button.setText('Reset to default' if en else 'Kembalikan ke bawaan')
+
+    def snapshot(self):
+        return dict(step=self.step, revision=self.revision, dirty=self.dirty)
 
 
 class SettingsForms(QObject):

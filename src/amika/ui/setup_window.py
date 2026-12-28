@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 from PySide6.QtCore import QEvent, QTimer, Signal, Qt
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFormLayout,
                               QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                               QScrollArea, QVBoxLayout, QWidget, QWizard, QWizardPage)
 
@@ -20,7 +20,8 @@ from amika.setup.progress import REQUIRED_SETUP_STEPS, SetupProgress
 from amika.ui.avatar_playback import AvatarPlaybackRelay
 from amika.ui.settings_window import (SettingsWindow, safe_settings_error, settings_runtime,
                                       provider_test_text, TEST_SLOTS)
-from amika.ui.theme import APP_STYLESHEET
+from amika.ui.preferences_controls import PreferenceCombo, PreferenceSwitch
+from amika.ui.preferences_theme import PreferencesTheme
 
 LABELS = {
     "id": {"title": "Penyiapan Amika — prototipe", "language": "Bahasa", "avatar": "Avatar",
@@ -146,9 +147,10 @@ class SetupWindow(QWizard):
         self.labels = LABELS[self.language]
         self.setWindowTitle(self.labels["title"])
         self.setWizardStyle(QWizard.WizardStyle.ModernStyle)
-        self.setMinimumSize(900, 620)
-        self.resize(980, 680)
-        self.setStyleSheet(APP_STYLESHEET)
+        self.setMinimumSize(720, 420)
+        available = self.screen().availableGeometry()
+        self.resize(min(1000, available.width() - 32), min(720, available.height() - 56))
+        self.theme = PreferencesTheme(self)
         for wizard_btn in (QWizard.WizardButton.NextButton, QWizard.WizardButton.FinishButton):
             btn = self.button(wizard_btn)
             if btn is not None:
@@ -206,7 +208,7 @@ class SetupWindow(QWizard):
         note.setProperty("role", "hint")
         self._language_note = note
         lang_card_layout.addWidget(note)
-        self.language_choice = QComboBox()
+        self.language_choice = PreferenceCombo()
         self.language_choice.addItem("Bahasa Indonesia", "id")
         self.language_choice.addItem("English", "en")
         self.language_choice.setCurrentIndex(0 if self.language == "id" else 1)
@@ -239,7 +241,7 @@ class SetupWindow(QWizard):
         form.addRow("", choose)
         self.avatar_source = QLineEdit()
         self.avatar_source.setReadOnly(True)
-        self.avatar_candidates = QComboBox()
+        self.avatar_candidates = PreferenceCombo()
         self.avatar_folder_button = QPushButton('Import folder…')
         self.avatar_zip_button = QPushButton('Import ZIP…')
         self.avatar_import_button = QPushButton('Import selected model')
@@ -291,7 +293,7 @@ class SetupWindow(QWizard):
         self._chat_form = form
         profile = {}
         slot = self.document["slots"].get("llm") or {}
-        self.adapter = QComboBox()
+        self.adapter = PreferenceCombo()
         self.adapter.addItem("OpenAI compatible", "openaiCompatible")
         self.adapter.addItem("Anthropic", "anthropicNative")
         self.adapter.setCurrentIndex(1 if profile.get("adapter") == "anthropicNative" else 0)
@@ -359,7 +361,7 @@ class SetupWindow(QWizard):
             skip = QPushButton('Skip this feature')
             skip.setProperty("variant", "subtle")
             test = QPushButton('Test selected provider')
-            slots = QComboBox()
+            slots = PreferenceCombo()
             for slot in TEST_SLOTS[step]:
                 slots.addItem(slot, slot)
             tools_row = QHBoxLayout()
@@ -448,14 +450,24 @@ class SetupWindow(QWizard):
         self._sidebar_subtitle.setObjectName("sidebarSubtitle")
         side_layout.addWidget(self._sidebar_brand)
         side_layout.addWidget(self._sidebar_subtitle)
+        # Keep the status and recovery action reachable on short, scaled displays.
+        self._steps_scroll = QScrollArea()
+        self._steps_scroll.setWidgetResizable(True)
+        self._steps_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        step_panel = QWidget()
+        step_list = QVBoxLayout(step_panel)
+        step_list.setContentsMargins(0, 0, 0, 0)
+        step_list.setSpacing(4)
+        self._steps_scroll.setWidget(step_panel)
+        side_layout.addWidget(self._steps_scroll, 1)
         self._step_labels = {}
         for index, step in enumerate(self._setup_steps(), 1):
             step_label = QLabel(f"{index}. {step}")
             step_label.setProperty("stepItem", True)
             step_label.setProperty("stepState", "pending")
-            side_layout.addWidget(step_label)
+            step_list.addWidget(step_label)
             self._step_labels[step] = step_label
-        side_layout.addStretch()
+        step_list.addStretch()
         status_card = QFrame()
         status_card.setObjectName("sidebarStatusCard")
         status_layout = QVBoxLayout(status_card)
@@ -500,7 +512,7 @@ class SetupWindow(QWizard):
     def _build_renderer_form(self, form):
         self._renderer_form = form
         self._renderer_chooser_buttons = {}
-        self.renderer_choice = QComboBox()
+        self.renderer_choice = PreferenceCombo()
         self.renderer_choice.addItem(self.labels["legacy"], "legacy")
         self.renderer_choice.addItem(self.labels["native"], "native-core")
         self.renderer_choice.addItem(self.labels["software"], "software")
@@ -509,12 +521,12 @@ class SetupWindow(QWizard):
         self.core_sha256 = QLineEdit()
         self.shader_directory = QLineEdit()
         self.bank_directory = QLineEdit()
-        self.avatar_profile = QComboBox()
+        self.avatar_profile = PreferenceCombo()
         self.avatar_profile.addItem(self.labels["witch"], "witch")
-        self.body_mode = QComboBox()
+        self.body_mode = PreferenceCombo()
         self.body_mode.addItem(self.labels["full"], "full")
         self.body_mode.addItem(self.labels["half"], "half")
-        self.show_wings = QCheckBox(self.labels["wings"])
+        self.show_wings = PreferenceSwitch(self.labels["wings"])
         self.show_wings.setChecked(True)
         self._native_fields = [self.core_dll, self.core_sha256, self.shader_directory,
                                self.bank_directory, self.avatar_profile, self.body_mode,
@@ -946,6 +958,7 @@ class SetupWindow(QWizard):
                 label.setProperty("stepState", state)
                 label.style().unpolish(label)
                 label.style().polish(label)
+        self._steps_scroll.ensureWidgetVisible(self._step_labels[current_step], 0, 4)
 
     def _invalidate_resume_avatar_check(self, *_):
         if self._avatar_applying:
@@ -1107,6 +1120,7 @@ class SetupWindow(QWizard):
         if not self._settings_ready:
             request['initial'] = True
         self.document, self.state = deepcopy(document), deepcopy(state)
+        self.theme.set_mode(document.get('ui', {}).get('theme', 'system'))
         if self._avatar_snapshot is not None:
             self.state['avatarPath'] = self._avatar_snapshot['avatar_path']
         self.draft_version = document['version']
@@ -1812,6 +1826,8 @@ class SetupWindow(QWizard):
             from .engine_settings_window import EngineSettingsWindow
             factory = self._engine_window_factory or EngineSettingsWindow
             self.engine_window = factory(self.paths, self, language=self.language)
+            if hasattr(self.engine_window, 'settings_saved'):
+                self.engine_window.settings_saved.connect(self._settings_editor_saved)
             self._engine_owners.append(self.engine_window)
         self.engine_window.show()
         self.engine_window.raise_()
