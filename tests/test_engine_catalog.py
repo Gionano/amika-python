@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, replace
 import json
+from pathlib import Path
 
 import pytest
 
@@ -10,7 +11,7 @@ from amika.setup.engine_contract import (ContractFile, ContractLicense, EngineCo
 from amika.setup.engine_hardware import EngineHardware
 from amika.setup.engine_manifest import (
     AMIKA_LICENSE_RESOURCE, BGE_SERVICE_RESOURCE, EngineManifestError, canonical_digest,
-    load_default_manifest, make_manifest, parse_manifest,
+    load_default_manifest, make_manifest, parse_manifest, read_manifest,
 )
 from amika.setup.engine_plan import (
     EnginePlanError, LicenseAcceptance, admit_plan, build_engine_plan, plan_from_wire,
@@ -93,6 +94,26 @@ def test_rehashed_contract_review_still_cannot_remove_bootstrap_blocker():
     wire['digest'] = canonical_digest(content)
     with pytest.raises(EnginePlanError, match='INVALID_PLAN_SNAPSHOT'):
         plan_from_wire(wire)
+
+
+def test_default_comfyui_mirror_preserves_reviewed_source_and_contract_identities():
+    upstream = read_manifest(Path(__file__).resolve().parents[1] / 'assets/managed-comfyui-candidate.json')
+    default = load_default_manifest()
+    sources = {c.id: c for c in default.components if 'comfyui' in c.engines}
+    assert set(sources) == {c.id for c in upstream.components}
+    for original in upstream.components:
+        item = sources[original.id]
+        expected = replace(original, url=item.url)
+        if item.id in ('models[0]', 'models[1]'):
+            expected = replace(expected, engines=('comfyui', 'sdcpp'))
+        if original.id in ('comfyui-wheel-gguf', 'comfyui-wheel-protobuf'):
+            expected = replace(expected, license_url=item.url)
+        assert item == expected
+    contract, = upstream.contracts
+    wheel_ids = {wheel.component_id for wheel in contract.wheels}
+    licenses = tuple(replace(terms, url=sources[terms.terms_file.component_id].url)
+                     if terms.terms_file.component_id in wheel_ids else terms for terms in contract.licenses)
+    assert default.contracts == (replace(contract, licenses=licenses),)
 
 
 def test_legacy_sd_plan_wire_and_digest_remain_exact_without_contract():

@@ -1,10 +1,12 @@
 # Managed environment contract prototype
 
 Native catalog schema version 4 adds `contracts` to the flat pinned component
-list. Existing versions 1, 2 and 3 retain their wire format and digest. The bundled
-catalog remains the original pinned version-2 metadata catalog. The
-[ComfyUI schema-4 candidate](../assets/managed-comfyui-candidate.json) supports
-explicit native Setup review for the pinned CPython 3.13 portable runtime.
+list. Existing versions 1, 2 and 3 retain their wire format and digest. The
+[prototype catalog](../assets/managed-engines.json) uses version 4 to combine
+sd.cpp with the [ComfyUI contract](../assets/managed-comfyui-candidate.json)
+for portable CPython 3.13. Component URLs and the two embedded wheel license
+URLs point to the public R2 mirror. The original grouped catalog is a
+[version-2 compatibility fixture](../tests/fixtures/managed-engines-v2.json).
 
 `EngineBootstrapContract` is immutable and bounded. Its strict snake-case wire
 format rejects unknown fields, mutable nested records, duplicated identities and

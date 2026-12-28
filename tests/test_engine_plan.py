@@ -35,7 +35,8 @@ def test_gpu_variants_totals_and_disk_budget_are_current_metadata():
     assert not vulkan.blockers and not cuda.blockers
     assert {c.id for c in vulkan.components if c.role == "runtime_library"} == set()
     assert {c.id for c in cuda.components if c.role == "runtime_library"} == {"cudart"}
-    assert cuda.download_bytes - vulkan.download_bytes == 343492021 + 563452046 - 29714123
+    assert (len(cuda.components), cuda.download_bytes) == (6, 12_990_553_019)
+    assert (len(vulkan.components), vulkan.download_bytes) == (5, 12_107_599_099)
     assert vulkan.required_bytes > vulkan.download_bytes * 3
     assert "GPU_UNVERIFIED_VULKAN_RECOMMENDED" in vulkan.warnings
 
@@ -62,8 +63,24 @@ def test_platform_and_space_fail_closed(fields, code):
         admit_plan(item, consent(item))
 
 
-def test_comfyui_dependency_and_memory_managed_python_catalog_gates_are_truthful():
+def test_default_comfyui_contract_and_shared_models_require_separate_consent():
     comfy = plan("comfyui")
+    assert comfy.ready and len(comfy.components) == 11
+    assert (comfy.download_bytes, comfy.required_bytes) == (17_267_275_791, 58_397_671_457)
+    assert len(comfy.licenses) == 42
+    assert {c.id for c in set(comfy.components).intersection(plan().components)} == {"models[0]", "models[1]"}
+    assert plan_from_wire(json.loads(json.dumps(plan_to_wire(comfy)))) == comfy
+    admit_plan(comfy, consent(comfy))
+    with pytest.raises(EnginePlanError, match="LICENSE_ACCEPTANCE_REQUIRED"):
+        admit_plan(comfy, consent(comfy, license_keys=()))
+
+
+def test_legacy_comfyui_and_default_memory_catalog_gates():
+    from pathlib import Path
+    from amika.setup.engine_manifest import read_manifest
+
+    legacy = read_manifest(Path(__file__).parent / "fixtures/managed-engines-v2.json")
+    comfy = build_engine_plan(legacy, "comfyui", hardware())
     assert "COMFYUI_DEPENDENCY_CATALOG_REQUIRED" in comfy.blockers
     assert "COMFYUI_BOOTSTRAP_UNAVAILABLE" in comfy.blockers
     memory = plan("bge")

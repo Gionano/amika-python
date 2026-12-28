@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_COMPONENTS = 512
 MAX_RESOURCE_BYTES = 1024 * 1024
-REFERENCE_CATALOG_SHA256 = "519cc689dce6506d3e82bb0ff5b42c157db9b2dd92ec76a660c781103df36404"
-REFERENCE_CATALOG_SOURCE = "my waipu/setup/manifest.json (read-only migration reference)"
+DEFAULT_CATALOG_SHA256 = "d5fee25179511044f68b8e2e1ce80feb5d018c7d966743690108cdb631f31706"
+DEFAULT_CATALOG_SOURCE = "Amika R2 v1 (https://buckets.amika-is.me/v1)"
 ENGINES = ("comfyui", "sdcpp", "bge")
 ROLES = ("runtime", "runtime_library", "node", "diffusion", "vae", "text_encoder",
          "vision_projector", "interpreter", "package", "embedding", "service", "license")
@@ -366,6 +366,6 @@ def read_manifest(path: Path, *, expected_sha256: str | None = None,
 def load_default_manifest() -> EngineManifest:
     root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).parents[3]
     return read_manifest(root / "assets" / "managed-engines.json",
-                         expected_sha256=REFERENCE_CATALOG_SHA256,
-                         provenance=REFERENCE_CATALOG_SOURCE + "; metadata only; "
-                         + REFERENCE_CATALOG_SHA256)
+                         expected_sha256=DEFAULT_CATALOG_SHA256,
+                         provenance=DEFAULT_CATALOG_SOURCE + "; metadata only; "
+                         + DEFAULT_CATALOG_SHA256)

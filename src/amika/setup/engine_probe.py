@@ -976,9 +976,10 @@ def run_engine_probe(data_dir, report_path):
         offset = 0
         requested = request.headers.get('range')
         if requested:
-            if not requested.startswith('bytes=') or not requested.endswith('-'):
+            first, _, last = requested.removeprefix('bytes=').partition('-')
+            if not requested.startswith('bytes=') or last != str(len(payloads[name]) - 1):
                 raise RuntimeError('Unexpected fixture range.')
-            offset = int(requested[6:-1])
+            offset = int(first)
         requests.append({'name': name, 'offset': offset,
                          'etag': request.headers.get('if-range')})
         payload = payloads[name]

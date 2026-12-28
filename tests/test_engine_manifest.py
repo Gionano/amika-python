@@ -2,11 +2,13 @@
 
 from dataclasses import replace
 import json
+from pathlib import Path
+import sys
 
 import pytest
 
 from amika.setup.engine_manifest import (
-    EngineComponent, EngineManifestError, REFERENCE_CATALOG_SHA256,
+    EngineComponent, EngineManifestError, DEFAULT_CATALOG_SHA256,
     load_default_manifest, make_manifest, parse_manifest, read_manifest, safe_destination,
     same_or_nested_destination, validate_component,
 )
@@ -34,13 +36,50 @@ def raw(item):
 
 def test_default_catalog_exact_metadata_and_provenance():
     manifest = load_default_manifest()
-    assert manifest.schema_version == 2
-    assert len(manifest.components) == 11
-    assert REFERENCE_CATALOG_SHA256 in manifest.provenance
-    assert {c.variant for c in manifest.components if c.id.startswith("sd-cli:")} == {
-        "cuda12", "vulkan"}
+    assert manifest.schema_version == 4
+    assert len(manifest.components) == 16
+    assert DEFAULT_CATALOG_SHA256 in manifest.provenance
+    assert sum(c.size_bytes for c in manifest.components) == 24_385_024_629
+    base = "https://buckets.amika-is.me/v1/"
+    items = {c.id: c for c in manifest.components}
+    keys = {
+        "sd-cli:cuda12": "sd-cli-cuda12-sd-master-bb6a0cc-bin-win-cuda12-x64.zip",
+        "sd-cli:vulkan": "sd-master-d0c29f3-bin-win-vulkan-x64.zip",
+        "cudart": "cudart-sd-bin-win-cu12-x64.zip",
+        "comfyui-portable": "ComfyUI_windows_portable_nvidia.7z",
+        "comfyui-gguf-node": "ComfyUI-GGUF.zip",
+        "7zip-extractor": "7zr.exe",
+        "comfyui-wheel-gguf": "integration-wheels/gguf-0.19.0-py3-none-any.whl",
+        "comfyui-wheel-protobuf": "integration-wheels/protobuf-7.36.2-cp310-abi3-win_amd64.whl",
+        "models[0]": "qwen-image-2.1-UC-Q5_K_M.gguf",
+        "models[1]": "qwen_image_2.1_vae_bf16.safetensors",
+        "models[2]": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+        "models[3]": "mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+        "models[4]": "qwen3vl_8b_int8_convrot.safetensors",
+    }
+    for name in ("7zip", "qwen-image", "sentencepiece"):
+        key = "comfyui-terms-" + name
+        keys[key] = f"downloads/{items[key].sha256}.blob"
+    assert {c.id: c.url for c in manifest.components} == {k: base + v for k, v in keys.items()}
+    assert items["sd-cli:vulkan"].version == "master-1348-d0c29f3"
+    assert items["sd-cli:vulkan"].sha256 == "06d604b19a07f164b5c4add6883971ec88cd15652060090178422fcd8984d0d2"
+    assert items["sd-cli:cuda12"].version == "master-1010-bb6a0cc"
+    assert items["cudart"].version == "12.8.1 / master-1010-bb6a0cc"
     for item in manifest.components:
         validate_component(item)
+
+
+def test_frozen_default_requires_the_exact_bundled_bytes(monkeypatch, tmp_path):
+    source = Path(__file__).resolve().parents[1] / 'assets/managed-engines.json'
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, '_MEIPASS', str(tmp_path), raising=False)
+    target = tmp_path / 'assets/managed-engines.json'
+    with pytest.raises(FileNotFoundError):
+        load_default_manifest()
+    target.parent.mkdir()
+    target.write_bytes(source.read_bytes() + b' ')
+    with pytest.raises(EngineManifestError, match='CATALOG_PROVENANCE_MISMATCH'):
+        load_default_manifest()
 
 
 @pytest.mark.parametrize("destination", ["../x", "a/../x", "/x", "C:/x", "\\\\host\\x",

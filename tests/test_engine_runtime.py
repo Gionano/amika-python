@@ -459,13 +459,15 @@ def test_native_review_reads_exact_bundled_terms_and_fails_on_tampering(owners, 
 
 
 @pytest.mark.parametrize('engine', ['comfyui', 'sdcpp', 'bge'])
-def test_default_reference_catalog_ids_are_projected_without_downloads(engine):
+def test_default_catalog_ids_are_projected_without_downloads(engine):
     plan = build_engine_plan(load_default_manifest(), engine, EngineHardware(free_bytes=10**12))
     wire = plan_snapshot(plan)
     assert wire['engine'] == engine and wire['digest'] == plan.digest
     assert [item['id'] for item in wire['components']] == [item.id for item in plan.components]
     if engine == 'sdcpp':
         assert wire['variant'] == 'vulkan'
+    elif engine == 'comfyui':
+        assert wire['ready'] and len(wire['licenses']) == 42
     else:
         assert not wire['ready'] and wire['blockers']
 

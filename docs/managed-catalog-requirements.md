@@ -5,6 +5,10 @@ result. No optional runtime, wheel, model or device was downloaded or run. The
 reference repository was read only. Artifact hashes below identify existing
 local evidence; none are proposed hashes for missing downloads.
 
+The [current prototype](native-managed-engines.md) uses a schema-4 R2 catalog
+for sd.cpp and ComfyUI. BGE still lacks a default installable catalog.
+The observations below describe the earlier migration audit.
+
 ## Observed readiness gap
 
 Before bootstrap guards, [`engine_plan.py`](../src/amika/setup/engine_plan.py)
@@ -37,7 +41,7 @@ explain the unavailable environment setup in English and Indonesian.
 
 The version-4 metadata contract and offline wheel verifier are now implemented;
 their boundaries are recorded in [managed catalog contracts](managed-catalog-contracts.md).
-The bundled catalog remains version 2, and both bootstrap guards remain active.
+The version-2 catalog used for this audit remains available as a test fixture.
 Metadata validation and the standalone fake-model service do not establish an
 installed environment or an approved artifact catalog.
 

@@ -139,7 +139,7 @@ class EngineDownloader:
                         follow_redirects=False, timeout=httpx.Timeout(30, connect=15)))
                 headers = {"Accept-Encoding": "identity"}
                 if offset:
-                    headers["Range"] = f"bytes={offset}-"
+                    headers["Range"] = f"bytes={offset}-{component.size_bytes - 1}"
                     if etag:
                         headers["If-Range"] = etag
                 url = source["url"]

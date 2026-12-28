@@ -70,7 +70,7 @@ def test_cancelled_download_retains_identity_then_resumes_exact_range(tmp_path):
     assert read_json(meta)["length"] == 4
     cancelled.clear()
     assert downloader.download(component(data)).read_bytes() == data
-    assert transport.requests[1][2]["Range"] == "bytes=4-"
+    assert transport.requests[1][2]["Range"] == "bytes=4-7"
     assert transport.requests[1][2]["If-Range"] == '"stable"'
 
 
@@ -88,7 +88,7 @@ def test_truncated_response_resumes_from_verified_prefix(tmp_path):
     downloader = EngineDownloader(EngineInstallStore(tmp_path), transport)
 
     assert downloader.download(component(data)).read_bytes() == data
-    assert transport.requests[1][2]["Range"] == "bytes=4-"
+    assert transport.requests[1][2]["Range"] == "bytes=4-7"
     assert transport.requests[1][2]["If-Range"] == '"stable"'
 
 

@@ -1,6 +1,6 @@
 # Migration status
 
-Updated 2026-12-27 (Asia/Jakarta).
+Updated 2026-12-28 (Asia/Jakarta).
 
 Current character scope: **Witch only**. Other character models and the Hiyori
 default candidate are retired. Earlier multi-character measurements below remain
@@ -5396,3 +5396,63 @@ All eight implementation tasks in `claude-plan.md` are present on
   Clean Windows install, startup, upgrade and uninstall also remain open.
 - BGE needs a compatible bootstrap catalog. Real model downloads, device tests,
   R2 publication, distribution approvals and release acceptance remain separate.
+
+## 2026-12-28 — R2 image engine catalog (0.1.20 prototype)
+
+- The prototype uses a pinned schema-4 catalog for 16 public HTTPS downloads
+  under `https://buckets.amika-is.me/v1`. Publisher credentials stay outside
+  Amika. The offline builder reproduced the bundled catalog byte for byte
+  from the 24,385,024,629 staged bytes. Its SHA-256 is
+  `d5fee25179511044f68b8e2e1ce80feb5d018c7d966743690108cdb631f31706`.
+- Vulkan uses `master-1348-d0c29f3`. CUDA 12 retains `master-1010-bb6a0cc`
+  and cudart 12.8.1. The ComfyUI plan includes the portable runtime, extractor,
+  GGUF node, two reviewed wheels, three terms files and three models. The
+  wheel license links follow the mirrored wheels. The old grouped catalog
+  remains a test fixture. See [engine setup](docs/native-managed-engines.md)
+  for disk estimates and reproducible catalog checks.
+- Interactive Setup now offers ComfyUI alongside sd.cpp and BGE. Core remains
+  the default. The review window cycles through all choices and clears consent
+  between plans. BGE remains blocked. A completed sd.cpp installation can keep
+  its selection while the user reviews a new catalog. Interrupted installations
+  still require the original plan.
+- Separate public network checks confirmed exact HEAD sizes and HTTP 206 with
+  explicit first and last bytes plus If-Range on all 16 URLs. Earlier requests
+  sometimes returned 200 instead, including an open-ended resume for ComfyUI
+  portable. Amika now sends the final byte explicitly and preserves a partial
+  file if a server ignores the requested range. All 16 local SHA-256 values
+  matched. Full remote SHA-256 matched for the seven objects under 1 MB.
+  The nine larger remote objects were sampled only.
+
+### Verification
+
+- Pytest covered 252 modules in 21 batches under `.local/r2-20261228/`.
+  The first run had two BGE worker timeouts and a vision commentary fixture
+  failure. Those groups passed on rerun. With the latest affected groups,
+  **9,240 passed, 7 skipped, 0 failed**. The skips require Windows symlink
+  privileges. Ten batches reported a pytest cache write warning. See
+  `qa-final/test-batches.json`. Ruff passed for src, scripts, tests and packaging.
+- The PyInstaller prototype passed `scripts/check_bundle.py` and the strict
+  LGPL `scripts/audit_codecs.py` check using the staged codec candidate.
+  All 242 frozen Amika modules, the entrypoint and bundled catalog matched
+  source. Source and frozen `--engine-probe` reports matched on all 44 checks.
+  Frozen `--setup-doctor` correctly reported insufficient space on the test
+  volume and missing BGE components.
+- Offscreen frozen `--install-components --smoke-test` checks covered ComfyUI,
+  multiple choices, dismissal and invalid input. With a Windows-only PATH,
+  the engine probe and separate ComfyUI, Vulkan, CUDA 12 and BGE handoffs
+  passed. Setup opened without creating a managed engine store or downloading
+  models. Reports are under `.local/r2-20261228/qa-final/`.
+- The final executable at `.local/r2-20261228/final/dist/Amika/Amika.exe`
+  is 9,829,040 bytes with SHA-256
+  `3339fffbe96d421dde916809a745436bc99d0afbf3ce228553c79ec593b0fd85`.
+  Inno Setup compiled `.local/r2-20261228/final/Amika-R2-Prototype.exe`
+  (77,949,488 bytes) with SHA-256
+  `93a220e1358699601db1670284b89ba215a6971db99200513905e8c85ed0ca5d`.
+
+### Remaining checks
+
+- Exercise the installer on clean Windows, including the storage page, first
+  run, upgrade and uninstall. Verify real R2 download, interruption, resume,
+  installation, restart and GPU generation. The installer was compiled only.
+- BGE needs an approved catalog and bootstrap. Distribution approval and
+  release acceptance remain open.
