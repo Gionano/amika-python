@@ -137,11 +137,6 @@ stay external. The diagnostic requires an explicitly selected Standard shader
 directory in repository `.local`; its seven sources match the existing bundled
 wheel FrameworkShaders. No additional SDK copy is collected.
 
-## Contributors
-
-- [Gionano](https://github.com/Gionano) maintains Amika and directs its development.
-- [OpenAI Codex](https://openai.com/codex/) assisted with Python migration, regression testing, and release verification.
-
 ## Project helpers
 
 The explicitly invoked creation skills produced focused [native migration](.cursor/agents/native-migration-auditor.md), [process ownership](.cursor/agents/native-process-reviewer.md), [avatar loading](.cursor/agents/avatar-loading-engineer.md), and [Cubism API](.cursor/agents/cubism-api-researcher.md) prompts plus a [migration checks skill](.cursor/skills/python-migration-checks/SKILL.md). They are project prompt files; their presence alone does not register them with Codex. Running subagents receive the relevant instructions explicitly.
