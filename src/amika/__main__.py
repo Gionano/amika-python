@@ -228,6 +228,7 @@ def main(argv=None, *, prototype=True):
     components.add_argument('--component-setup-only', action='store_true',
                             help='Review the installer selection, report the result and exit')
     components.add_argument('--after-component-setup', action='store_true', help=argparse.SUPPRESS)
+    components.add_argument('--after-update', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument("--doctor", action="store_true", help="Print runtime information without user data")
     parser.add_argument("--setup-doctor", action="store_true", help="Offline read-only check of engine catalog, hardware, and installed receipts in --data-dir")
     parser.add_argument("--verify-hashes", action="store_true", help="Rehash installed engine receipt files during --setup-doctor")
@@ -290,9 +291,9 @@ def main(argv=None, *, prototype=True):
     parser.add_argument("--remove-prototype-data", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--remove-user-data", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if args.install_components or args.component_setup_only or args.after_component_setup:
+    if args.install_components or args.component_setup_only or args.after_component_setup or args.after_update:
         defaults = vars(parser.parse_args([]))
-        allowed = {'install_components', 'component_setup_only', 'after_component_setup',
+        allowed = {'install_components', 'component_setup_only', 'after_component_setup', 'after_update',
                    'data_dir', 'smoke_test', 'report', 'screenshot'}
         if any(value != defaults[key] for key, value in vars(args).items() if key not in allowed):
             parser.error('Use component launcher options separately from other modes.')
@@ -626,7 +627,29 @@ def main(argv=None, *, prototype=True):
     return _run_gui(paths, args, argv, prototype, parser, selection, emit)
 
 
+def _update_channel(argv, prototype):
+    # Source launches, custom data roots, installer-only work and probes stay offline.
+    if (sys.platform == 'win32' and getattr(sys, 'frozen', False)
+            and argv in ((), ('--after-update',), ('--after-component-setup',))):
+        return 'prototype' if prototype else 'stable'
+    return None
+
+
 def _run_gui(paths, args, argv, prototype, parser, selection, emit):
+    channel = _update_channel(argv, prototype)
+    helper = None
+    if channel:
+        # The supervisor alone must outlive the kill-on-close worker job below.
+        from amika.updates.launcher import start_helper
+        helper = start_helper(paths.root, channel)
+    try:
+        return _serve_gui(paths, args, argv, prototype, parser, selection, emit, channel, helper)
+    finally:
+        if helper and not helper.proc.stdin.closed:
+            helper.finish(False)
+
+
+def _serve_gui(paths, args, argv, prototype, parser, selection, emit, channel, helper):
     from PySide6.QtCore import QTimer
     from PySide6.QtGui import QIcon, QSurfaceFormat
     from PySide6.QtWidgets import QApplication, QMessageBox
@@ -653,11 +676,15 @@ def _run_gui(paths, args, argv, prototype, parser, selection, emit):
                   "migration_complete": False})
             return 1
     handoff = None
-    if (not (args.chat or args.avatar or args.after_component_setup)
-            and (args.install_components or args.component_setup_only or not args.smoke_test)):
+    if (channel or (not (args.chat or args.avatar or args.after_component_setup or args.after_update)
+                    and (args.install_components or args.component_setup_only or not args.smoke_test))):
         from amika.setup.installer_handoff import read_installer_handoff
         handoff = read_installer_handoff(paths.root)
     app = QApplication([sys.argv[0]])
+    if channel and handoff is not None:
+        # Preserve interrupted selections for an explicit Local engines visit.
+        app.deferred_components = (paths.root, handoff)
+        handoff = None
     app.setApplicationName("Amika Python Prototype" if prototype else "Amika")
     app.setOrganizationName("Amika")
     app.setWindowIcon(QIcon(str(ICON_DIR / "icon.png")))
@@ -703,7 +730,8 @@ def _run_gui(paths, args, argv, prototype, parser, selection, emit):
         from amika.ui.setup_window import SetupWindow
         try:
             setup_options = {"renderer_selection": selection} if selection is not None else {}
-            if not argv or argv in (('--install-components',), ('--after-component-setup',)):
+            if not argv or argv in (('--install-components',), ('--after-component-setup',),
+                                    ('--after-update',)):
                 from amika.desktop.windows_startup import frozen_windows_startup
                 startup = frozen_windows_startup()
                 if startup is not None:
@@ -713,6 +741,10 @@ def _run_gui(paths, args, argv, prototype, parser, selection, emit):
         except (ValueError, RuntimeError, OSError):
             QMessageBox.critical(None, "Amika", "Application data could not be loaded. Preserve it and retry with an isolated data directory.")
             return 1
+    updater = None
+    if channel:
+        from amika.ui.update_controller import UpdateController
+        updater = UpdateController(window, channel, helper)
     completed = False
     smoke_started = False
     startup_window = None
@@ -849,6 +881,8 @@ def _run_gui(paths, args, argv, prototype, parser, selection, emit):
                window.shutdown() if args.chat else window.shutdown_avatar_loading())
     if component_window is not None:
         cleaned = component_window.shutdown(timeout=3.0) and cleaned
+    if updater is not None:
+        cleaned = updater.shutdown(cleaned and exit_code == 0) and cleaned
     if result is not None:
         if session is not None:
             result["avatar_lifecycle"] = session.lifecycle_report()

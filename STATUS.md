@@ -5549,3 +5549,83 @@ All eight implementation tasks in `claude-plan.md` are present on
   feature parity, distribution approval and a clean Windows install, setup,
   launch, upgrade and uninstall without system Python, Node.js or Electron
   remain open.
+
+<a id="prototype-0123"></a>
+
+## 2026-12-29 — Built-in updater (0.1.23 and local 0.1.24 candidate)
+
+- Installed Windows launches offer **Settings → Updates** and an English or
+  Indonesian popup. Default checks start after 30 seconds and repeat every
+  six hours. Automatic downloads are off by default. Dismissal snoozes the
+  displayed release for 24 hours. **Restart & Update** is explicit.
+- The worker authenticates Ed25519 metadata, resumes a signed full installer
+  and checks its size and SHA-256. Local state is separate from settings.
+  A network failure leaves a previously verified installer usable. A retry
+  after interruption requires verification and a new restart decision.
+- A pinned, independently frozen helper starts before the worker job. It
+  requires an acknowledged request, clean shutdown, launcher exit and
+  mutex release. The helper rechecks the registered target and signed bytes.
+  GUI readiness for the expected version and process confirms the update.
+- Setup now determines upgrade eligibility before processing component
+  choices. Upgrades keep the registered location and skip component and
+  model folder pages. Unfinished reviews remain in Local engines. The
+  initial compiled fixture showed that selecting core alone could leave
+  optional entries selected with `/TYPE=full`. The final installer excludes
+  optional entries on upgrades, including explicit full and custom choices.
+- The checkout stays at 0.1.23. `scripts/build_prototype.ps1 -CandidateVersion`
+  builds a separate version-only test copy. The build audit now detects stale
+  frozen modules. The early 0.1.23 package lacked the OpenSSL notice and had
+  five stale modules. Use only the final outputs below.
+
+### Final local artifacts
+
+| File under `.local/` | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `update23/final/Amika Prototype Setup 0.1.23.exe` | 86,675,927 | `ebfd4502edadc882015b920410bdedea30a69b641f27f70715fa1cc75804a5ba` |
+| `update24/final/Amika Prototype Setup 0.1.24.exe` | 86,658,108 | `33acd603773dfbf70fb392a7b7d7f6469f09d2ffb849417715285620b2e4a6d7` |
+
+The upload layout is `.local/update24/final/r2/updates/prototype/`. Only
+the signed metadata, signature, versioned installer and changelog are there.
+The prototype signing identity remains DPAPI-protected on the build account.
+The earlier staging directory outside `final/` is superseded.
+
+### Verification on the development host
+
+- `.venv/Scripts/python.exe -B .local/update23/qa/suite.py final23` covered
+  all 257 pytest modules across 22 isolated batches. **9,336 passed, 7 skipped,
+  0 failed**. Skips require Windows symlink privileges. The earlier interrupted
+  run had two avatar timeouts and a launcher fixture missing its readiness
+  signal. Both avatar tests passed on rerun. The launcher fixture now uses the
+  real controller with isolated registration and checks the two restart modes.
+  `ruff check src scripts tests packaging` passed. See
+  `.local/update23/qa/final23-batches.json`.
+- A final combined pytest run of the updater, installer handoff, launcher
+  and bundle notice tests passed all 140 cases. This overlaps the full suite.
+  See `.local/prototype-0.1.23/qa/updater-final/result.log`.
+- Both builds passed `scripts/check_bundle.py` and the strict LGPL codec
+  audit. All 260 app modules, 14 helper modules, both entrypoints and the
+  engine catalog matched the corresponding build inputs. No private model
+  files were found. See `final/result.json` under each version's output.
+- All 17 startup and component checks passed per build, including 44 engine
+  and 33 Settings checks matching source and frozen reports. See
+  `.local/update23/qa/packaged-m33omgj7/checks.json` and
+  `.local/update24/qa/packaged-gx186k15/checks.json`.
+- A compiled Inno probe passed eight cases with fixture registration. It
+  stopped intentionally at preparation with exit 7 in each case. No files
+  were installed. See `.local/update23/qa/wizard-uojlljao/checks.json`.
+- `scripts/prepare_update.py verify --root .local/update24/final/r2` and
+  `scripts/probe_update.py --root .local/update24/final/r2` passed. The
+  simulated HTTP transfer interrupted at byte 131,072, reopened the isolated
+  store, resumed with HTTP 206, verified the full corrected installer and
+  validated the handoff. The probe aborted before installation.
+- The 0.1.23 frozen helper accepted the signed candidate. The 0.1.24 helper
+  refused an equal version. Modified signatures, manifests, truncated files
+  and equal-size modified installers were rejected. Separate offscreen
+  `--after-update` launches preserved seven synthetic profile files and did
+  not trigger a download. All 20 checks passed in
+  `.local/update24/final/pair-y7ueuegz/checks.json`.
+- The Settings-to-popup test used a real Qt window, background worker and
+  fixture helper. The Windows pipe test observed a pre-job child survive
+  clean owner exit. All 96 offscreen popup layouts passed at 100%, 125%,
+  150% and 200% scale with Windows Segoe UI fonts. See
+  `.local/update24/final/popup-matrix-*.json`.

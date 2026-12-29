@@ -229,27 +229,35 @@ raise SystemExit(status)
     assert not (tmp_path / 'data/settings.json').exists()
 
 
-@pytest.mark.parametrize('mode', ['frozen', 'explicit', 'source'])
+@pytest.mark.parametrize('mode', ['frozen', 'explicit', 'source', 'after-update', 'after-component-setup'])
 def test_startup_toggle_is_only_admitted_by_the_normal_frozen_launcher(tmp_path, mode):
     script = """
 import json
 import sys
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import QApplication, QWidget
 from amika.__main__ import main
-from amika.desktop import windows_startup
+from amika.desktop import windows_startup, windowed
+from amika.setup import installer_handoff
 from amika.ui import setup_window
+from amika.updates import launcher
 
 admitted = []
+helpers = []
 
 class Setup(QWidget):
+    launch_window_ready = Signal(object)
+
     def __init__(self, paths, *, windows_startup=None):
         super().__init__()
+        self.paths = paths
         admitted.append(windows_startup is not None)
 
     def open_from_launcher(self):
         self.show()
+        self.launch_window_ready.emit(self)
+        admitted.append(getattr(QApplication.instance(), 'amika_updates', None) is not None)
         QTimer.singleShot(0, QApplication.quit)
 
     def shutdown_avatar_loading(self):
@@ -257,11 +265,15 @@ class Setup(QWidget):
 
 setup_window.SetupWindow = Setup
 windows_startup.WindowsStartup = lambda executable: object()
+windowed.show_startup_error = lambda: None
+launcher.start_helper = lambda root, channel: helpers.append(channel)
+installer_handoff.read_installer_handoff = lambda root: None
 mode, data = sys.argv[1:]
 sys.frozen = mode != 'source'
-assert main(['--data-dir', data] if mode == 'explicit' else []) == 0
-assert len(admitted) == 1
-print(json.dumps(admitted[0]))
+args = ['--' + mode] if mode.startswith('after-') else []
+assert main(['--data-dir', data] if mode == 'explicit' else args) == 0
+assert getattr(QApplication.instance(), 'amika_updates', None) is None
+print(json.dumps([admitted, helpers]))
 """
     result = subprocess.run(
         [sys.executable, '-B', '-c', script, mode, str(tmp_path / 'explicit-data')],
@@ -270,7 +282,8 @@ print(json.dumps(admitted[0]))
         capture_output=True, text=True, timeout=15,
     )
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == (mode == 'frozen' and sys.platform == 'win32')
+    packaged = mode not in ('explicit', 'source') and sys.platform == 'win32'
+    assert json.loads(result.stdout) == [[packaged, packaged], ['prototype'] if packaged else []]
 
 
 @pytest.mark.parametrize('error, code', [

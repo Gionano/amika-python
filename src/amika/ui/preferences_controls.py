@@ -25,6 +25,8 @@ _PATHS = {
     'avatar': 'M16 8a4 4 0 1 1-8 0a4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
     'privacy': 'M12 3 4 6v5q0 6 8 10 8-4 8-10V6zM9 12l2 2 4-5',
     'desktop': 'M3 4h18v13H3zM8 21h8m-4-4v4',
+    'updates': 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v9m-3-3 3 3 3-3',
+    'update_close': 'M6 6l12 12M6 18L18 6',
     'about': 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 11v5m0-9v.4',
     'search': 'M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6',
     'folder': 'M3 6q0-2 2-2h5l3 3h6q2 0 2 2v9q0 2-2 2H5q-2 0-2-2zM3 10h18',

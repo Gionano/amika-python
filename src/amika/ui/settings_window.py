@@ -274,8 +274,9 @@ class SettingsWindow(QDialog):
             self.tabs.addTab(scroll, self.text(*FORM_TITLES[step]))
         self.pages.addWidget(self.tabs)
         self.info = {}
-        for key in ('desktop', 'about'):
-            page = InformationPage(key, parent, language)
+        from .update_controls import UpdatesPage
+        for key in ('desktop', 'updates', 'about'):
+            page = UpdatesPage(language) if key == 'updates' else InformationPage(key, parent, language)
             self.info[key] = page
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)

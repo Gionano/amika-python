@@ -16,6 +16,8 @@ CODEC_NOTICE_FILES = ("COPYING.LGPLv2.1", "LICENSE.md", "winpthreads-COPYING.txt
 SOFTWARE_OPENGL_PATH = "amika/software-gl/opengl32.dll"
 QT_MESA_SHA256 = "18aedc7a4b610f53bcc7b7a5c5ed9293c7e86f030e3273ad54ed3bb1ebd36702"
 STATIC_NOTICE_FILES = (
+    ("packaging/notices/OpenSSL-3-Apache-2.0.txt", "notices/OpenSSL",
+     "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"),
     ("packaging/notices/PyOpenGL-3.1.10-LICENSE.txt", "notices/PyOpenGL",
      "d37ec6e00a4f88bf80ec0b7b3b9dbea88534c1c66c2f529dc64c7c02e07a6a1b"),
     ("packaging/notices/Qt-6.12.0-LGPL-3.0-only.txt", "notices/Qt",
@@ -256,6 +258,65 @@ def _release_gate_problems(bundle, *, has_codec_candidate):
     return problems
 
 
+def frozen_source_problems(pyz, executable):
+    """Verify both programs against their build tree, including the application version."""
+    root = Path(__file__).resolve().parents[1] / 'src'
+    problems = []
+    for name in sorted(pyz.toc):
+        if name != 'amika' and not name.startswith('amika.'):
+            continue
+        components = name.split('.')
+        if not all(part.isidentifier() for part in components):
+            problems.append(f'{executable} has an invalid module name')
+            continue
+        path = root.joinpath(*components)
+        path = path / '__init__.py' if path.is_dir() else path.with_suffix('.py')
+        code = pyz.extract(name)
+        if (not path.is_file() or not hasattr(code, 'co_filename')
+                or compile(path.read_bytes(), code.co_filename, 'exec', dont_inherit=True) != code):
+            problems.append(f'{executable} differs from source: {name}')
+    return problems
+
+
+def updater_problems(bundle, *, release=False):
+    """Inspect the actual embedded digest without executing the frozen app."""
+    import marshal
+    import sys
+    from PyInstaller.archive.readers import CArchiveReader
+    helper = bundle / "AmikaUpdater.exe"
+    if not helper.is_file() or not (bundle / "_internal/libcrypto-3-x64.dll").is_file():
+        return ["Missing independent updater or OpenSSL 3"]
+    problems = []
+    try:
+        outer = CArchiveReader(str(bundle / "Amika.exe"))
+        hook = marshal.loads(outer.extract("amika_updater_pin"))
+        if hashlib.sha256(helper.read_bytes()).hexdigest() not in hook.co_consts:
+            problems.append("Updater executable differs from embedded pin")
+        for path in (helper, bundle / "Amika.exe"):
+            archive = CArchiveReader(str(path))
+            pyz = archive.open_embedded_archive(next(k for k, v in archive.toc.items() if v[-1] == 'z'))
+            required = {"amika", "amika.updates.signature", "amika.updates.manifest",
+                        "amika.updates.verify", "amika.updates.helper"}
+            if path != helper:
+                required.update({"amika.updates.service", "amika.updates.launcher",
+                                 "amika.ui.update_controller", "amika.ui.update_controls"})
+            if not required.issubset(pyz.toc) or any(
+                    name.endswith("update_signing") for name in pyz.toc):
+                problems.append("Invalid update verification or signing boundary")
+            problems.extend(frozen_source_problems(pyz, path.name))
+            if path == helper and not any(name.lower() == "libcrypto-3-x64.dll" for name in archive.toc):
+                problems.append("Standalone updater lacks OpenSSL")
+    except (OSError, ValueError, KeyError, StopIteration, TypeError, EOFError):
+        problems.append("Cannot verify frozen updater pin")
+    if release:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+        from amika.updates.manifest import PUBLIC_KEYS
+        from amika.updates.verify import STABLE_PUBLISHER
+        if len(PUBLIC_KEYS["stable"]) != 32 or len(STABLE_PUBLISHER) != 32:
+            problems.append("Stable release requires approved Ed25519 and Authenticode publisher pins")
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
@@ -263,7 +324,7 @@ def main():
     parser.add_argument("--release", action="store_true",
                         help="Enforce releaseApproved asset manifest and LGPL codec candidate")
     args = parser.parse_args()
-    failures = audit(args.bundle)
+    failures = audit(args.bundle) + updater_problems(args.bundle, release=args.release)
     if args.codec_candidate is not None:
         failures += _codec_candidate_problems(args.bundle, args.codec_candidate)
     if args.release:

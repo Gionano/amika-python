@@ -3,7 +3,7 @@
 import time
 
 from PySide6.QtCore import QObject, QSignalBlocker, QThreadPool, QTimer, Signal
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
 from amika.setup.installer_handoff import (ComponentExit, InstallerHandoff, clear_installer_handoff,
                                            component_exit)
@@ -30,6 +30,11 @@ class EngineSettingsWindow(QDialog):
         from amika.setup.engine_runtime import EngineSettingsRuntime
         from .engine_settings_form import EngineSettingsForm
 
+        app = QApplication.instance()
+        selection = getattr(app, 'deferred_components', None)
+        if handoff is None and not installer_only and selection and selection[0] == paths.root:
+            handoff = selection[1]
+            app.deferred_components = None
         self.runtime = (runtime_factory or EngineSettingsRuntime)(root=paths.root)
         self._root, self._handoff = paths.root, handoff
         self._cleanup = None

@@ -1,11 +1,19 @@
 # Phase-1 directory bundle. Private assets and developer state are never collected.
+import hashlib
 from pathlib import Path
+import shutil
 from runpy import run_path
 import os
 import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata, get_package_paths
 
 root = Path(SPECPATH).parent
+helper = Path(DISTPATH) / "AmikaUpdater.exe"
+if not helper.is_file():
+    raise SystemExit("Build packaging/updater.spec first using the same distpath.")
+pin = hashlib.sha256(helper.read_bytes()).hexdigest()
+pin_hook = Path(workpath) / "amika_updater_pin.py"
+pin_hook.write_text(f"import sys\nsys._amika_updater_sha256 = {pin!r}\n", encoding="ascii")
 entrypoint = "release_entrypoint.py" if "--release" in sys.argv[1:] else "entrypoint.py"
 icons = root / "src/amika/ui/icons"
 bundle_check = run_path(str(root / "scripts/check_bundle.py"))
@@ -42,7 +50,7 @@ analysis = Analysis(
                                                  "amika.setup.engine_environment",
                                                  "amika.setup.engine_bootstrap",
                                                  "amika.setup.engine_resources"],
-    hookspath=[], hooksconfig={}, runtime_hooks=[],
+    hookspath=[], hooksconfig={}, runtime_hooks=[str(pin_hook)],
     excludes=["PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebChannel",
               "PySide6.QtPdf", "PySide6.QtPdfWidgets", "tkinter", "pytest", "_pytest",
               "pygments", "ruff", "comtypes",
@@ -59,3 +67,4 @@ mesa = Path(get_package_paths("PySide6")[1]) / "opengl32sw.dll"
 software_gl = [(bundle_check["SOFTWARE_OPENGL_PATH"], str(mesa), "BINARY")]
 collection = COLLECT(executable, analysis.binaries, analysis.datas, software_gl,
                      strip=False, upx=False, name="Amika")
+shutil.copyfile(helper, Path(DISTPATH) / "Amika/AmikaUpdater.exe")

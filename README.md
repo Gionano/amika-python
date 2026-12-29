@@ -113,6 +113,11 @@ Serial Witch performance and source/frozen evidence are recorded in [STATUS.md](
 
 ## Prototype bundle
 
+The installed 0.1.23 prototype adds **Settings → Updates**. Use the
+[Windows updater guide](docs/native-updates.md) to build a version-only
+candidate, validate a signed local release, and rehearse a resumed download
+without contacting R2 or installing software.
+
 ```powershell
 ./scripts/build_prototype.ps1
 .venv/Scripts/python.exe scripts/check_bundle.py dist/Amika

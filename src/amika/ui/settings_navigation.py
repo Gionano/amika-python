@@ -52,6 +52,9 @@ PAGES = {
     'privacy': (('Privacy', 'Privasi'),
                 ('Choose what Amika may capture on request.', 'Pilih izin tangkapan saat diminta.'),
                 'permissions izin camera kamera screen layar'),
+    'updates': (('Updates', 'Pembaruan'),
+                ('Manage Amika updates.', 'Kelola pembaruan Amika.'),
+                'update download version changelog release notes restart perbarui unduh versi catatan rilis'),
     'about': (('About', 'Tentang'),
               ('Application information.', 'Informasi aplikasi.'), 'version versi amika prototype'),
 }

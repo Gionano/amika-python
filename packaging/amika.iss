@@ -29,7 +29,7 @@
 #endif
 
 #ifndef AppVersion
-  #define AppVersion "0.1.22"
+  #define AppVersion "0.1.23"
 #endif
 
 [Setup]
@@ -63,11 +63,11 @@ Name: "custom"; Description: "Choose components"; Flags: iscustom
 
 [Components]
 Name: "core"; Description: "Amika core (required)"; Types: minimal full custom; Flags: fixed
-Name: "sdcpp"; Description: "Local image generation (sd.cpp + Qwen Image, 11.3-12.1 GiB)"; Types: full
-Name: "sdcpp\auto"; Description: "Automatic GPU selection (recommended)"; Types: full; Flags: exclusive
-Name: "sdcpp\cuda12"; Description: "CUDA 12 (NVIDIA)"; Flags: exclusive
-Name: "sdcpp\vulkan"; Description: "Vulkan"; Flags: exclusive
-Name: "comfyui"; Description: "ComfyUI portable + GGUF + Qwen Image (16.1 GiB)"; Types: full
+Name: "sdcpp"; Description: "Local image generation (sd.cpp + Qwen Image, 11.3-12.1 GiB)"; Types: full; Check: FreshInstall
+Name: "sdcpp\auto"; Description: "Automatic GPU selection (recommended)"; Types: full; Flags: exclusive; Check: FreshInstall
+Name: "sdcpp\cuda12"; Description: "CUDA 12 (NVIDIA)"; Flags: exclusive; Check: FreshInstall
+Name: "sdcpp\vulkan"; Description: "Vulkan"; Flags: exclusive; Check: FreshInstall
+Name: "comfyui"; Description: "ComfyUI portable + GGUF + Qwen Image (16.1 GiB)"; Types: full; Check: FreshInstall
 
 [Files]
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -78,7 +78,7 @@ Name: "{autodesktop}\{#AmikaAppName}"; Filename: "{app}\Amika.exe"; AppUserModel
 
 [Run]
 Filename: "{app}\Amika.exe"; Parameters: "--after-component-setup"; Components: sdcpp or comfyui; Description: "{#AmikaLaunchDesc}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\Amika.exe"; Components: not (sdcpp or comfyui); Description: "{#AmikaLaunchDesc}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Amika.exe"; Parameters: "{code:CoreLaunchArgs}"; Components: not (sdcpp or comfyui); Description: "{#AmikaLaunchDesc}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\Amika.exe"; Parameters: "--remove-windows-startup"; Flags: runhidden skipifdoesntexist; RunOnceId: "RemoveAmikaWindowsStartup"
@@ -87,6 +87,8 @@ Filename: "{app}\Amika.exe"; Parameters: "--remove-windows-startup"; Flags: runh
 var
   ModelStoragePage: TInputDirWizardPage;
   StorageSpace: TNewStaticText;
+  PreviousDir: String;
+  Upgrading: Boolean;
 
 function GetDriveType(Root: String): Integer;
   external 'GetDriveTypeW@kernel32.dll stdcall';
@@ -99,7 +101,24 @@ function ReplaceFile(Source, Dest: String; Flags: Cardinal): Boolean;
 
 function HasOptionalComponents: Boolean;
 begin
-  Result := WizardIsComponentSelected('sdcpp') or WizardIsComponentSelected('comfyui');
+  Result := not Upgrading and
+    (WizardIsComponentSelected('sdcpp') or WizardIsComponentSelected('comfyui'));
+end;
+
+function CoreLaunchArgs(Param: String): String;
+begin
+  Result := '';
+  if Upgrading then Result := '--after-update';
+end;
+
+function RegisteredInstall: Boolean;
+var
+  Subkey: String;
+begin
+  Subkey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
+    ExpandConstant('{#AmikaAppId}') + '_is1';
+  Result := RegQueryStringValue(HKCU, Subkey, 'InstallLocation', PreviousDir) and
+    (PreviousDir <> '') and FileExists(AddBackslash(PreviousDir) + 'Amika.exe');
 end;
 
 function LocalDrive(Folder: String): Boolean;
@@ -162,8 +181,25 @@ begin
     StorageSpace.Caption := Format('Available on %s  %d MiB', [Copy(Folder, 1, 2), Free div 1048576]);
 end;
 
+function InitializeSetup: Boolean;
+begin
+  { Determine eligibility before Inno applies /TYPE and /COMPONENTS. }
+  Upgrading := RegisteredInstall;
+  Result := True;
+end;
+
+function FreshInstall: Boolean;
+begin
+  Result := not Upgrading;
+end;
+
 procedure InitializeWizard;
 begin
+  if Upgrading then
+  begin
+    WizardForm.DirEdit.Text := RemoveBackslashUnlessRoot(PreviousDir);
+    WizardSelectComponents('core');
+  end;
   ModelStoragePage := CreateInputDirPage(wpSelectComponents, 'AI Models Storage Folder',
     'Where should Amika store local engines and models?',
     'Component Setup opens before Finish to check hardware, disk space and licenses. Downloads require your approval. ' +
@@ -181,7 +217,23 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = ModelStoragePage.ID) and not HasOptionalComponents;
+  Result := (Upgrading and ((PageID = wpSelectDir) or (PageID = wpSelectComponents))) or
+            ((PageID = ModelStoragePage.ID) and not HasOptionalComponents);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if (ExpandConstant('{param:AMIKAUPDATE|0}') = '1') and
+     (not WizardSilent or not Upgrading) then
+    Result := 'Amika could not verify this installation. Run Setup manually to repair it.'
+  else if Upgrading then
+  begin
+    WizardSelectComponents('core');
+    if CompareText(RemoveBackslashUnlessRoot(WizardDirValue),
+                   RemoveBackslashUnlessRoot(PreviousDir)) <> 0 then
+      Result := 'Amika must be updated in its registered installation folder.';
+  end;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
