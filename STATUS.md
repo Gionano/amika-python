@@ -1,6 +1,6 @@
 # Migration status
 
-Updated 2026-12-28 (Asia/Jakarta).
+Updated 2026-12-29 (Asia/Jakarta).
 
 Current character scope: **Witch only**. Other character models and the Hiyori
 default candidate are retired. Earlier multi-character measurements below remain
@@ -5491,3 +5491,61 @@ All eight implementation tasks in `claude-plan.md` are present on
   `9c73fd758320efa9295e5c4647a03bfd77ba008a2637fb3563561886d9b4a9ea`.
   The installed executable matched the 0.1.21 bundle during that check, with
   SHA-256 `71e258799d04b9d603f861feb34a92813abadea639966c9fa924cefd1284808b`.
+
+<a id="prototype-0122"></a>
+
+## 2026-12-29 — Chat taskbar icon and tray recovery (0.1.22 prototype)
+
+- Chat now opens as a top-level window with its own icon. Setup still manages
+  application exit. The Windows application ID matches the installer shortcuts
+  for each build. PyInstaller uses a windowed launcher and initializes missing
+  output streams before multiprocessing starts.
+- Fixed repeated `QAction already deleted` errors during Chat polling. The tray
+  owns the avatar menu and actions, recreates deleted actions and removes its
+  event filter during shutdown. Clearing the menu reproduced the failure in
+  tests. The original desktop trigger remains unknown.
+- Frozen GUI exceptions write the version, timestamp, exception type and Amika
+  module locations to `logs/crash.jsonl` under the selected data directory.
+  Messages, paths and local variables are excluded. Duplicate records are
+  suppressed for 30 seconds. Rotation keeps one previous file at 64 KiB.
+
+### Verification
+
+- `.venv/Scripts/python.exe -B .local/prototype-0.1.22/qa/suite.py desktop22`
+  ran all 253 pytest modules in 22 isolated batches.
+  **9,261 passed, 7 skipped, 0 failed**. See
+  `.local/prototype-0.1.22/qa/desktop22-batches.json`.
+  `ruff check src scripts tests packaging` passed.
+- `scripts/check_bundle.py` and the strict LGPL `scripts/audit_codecs.py`
+  audit passed. All 248 frozen Amika modules, the entrypoint and the bundled
+  engine catalog matched source. The scan found no private models. The packaged
+  `Amika.exe` is an x64 Windows GUI executable (PE subsystem 2).
+- All 16 checks in `.local/prototype-0.1.22/qa/check_package.py` passed with
+  isolated data and offscreen Qt. Source and frozen reports matched for all
+  44 engine and 33 Settings checks. The frozen app passed six component handoff
+  cases, core startup, startup after Component Setup and direct Chat startup.
+  Chat shut down its workers and no crash log appeared. See
+  `.local/prototype-0.1.22/qa/packaged-j4qh8q_n/checks.json`.
+- A separate native Windows run of the packaged `--chat --smoke-test 3500`
+  with an empty profile found a visible, activatable top-level window with an
+  icon, no owner and no tool-window flag. Chat stopped its workers and exited
+  with code 0. See the window properties in
+  `.local/prototype-0.1.22/qa/native-chat-dbq5z4a3/native-checks.json`.
+- Inno Setup produced `.local/prototype-0.1.22/Amika Prototype Setup 0.1.22.exe`
+  (78,001,032 bytes), SHA-256
+  `79228cedaf29a7a61652da51761f4853a3731ba0579c46b843be513c75290dae`.
+  The packaged `Amika.exe` SHA-256 is
+  `d98a8fbee39b85640a78b11a6d36ee69c2003ab200a1e3587318e30f9aaecfdc`.
+  Both hashes match `.local/prototype-0.1.22/result.json`. The desktop update
+  is left to the user.
+
+### Remaining checks
+
+- After manual upgrade, launch Chat from the shortcut, confirm the Amika icon
+  appears on the Windows taskbar without a terminal, then hide, restore and
+  exit through the tray. Verify that repeated menu use produces no tray errors.
+- Exercise a real optional download, interruption, resume, installation and
+  restart. Verify GPU generation and physical audio separately. BGE approval,
+  feature parity, distribution approval and a clean Windows install, setup,
+  launch, upgrade and uninstall without system Python, Node.js or Electron
+  remain open.

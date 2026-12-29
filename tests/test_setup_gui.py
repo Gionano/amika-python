@@ -145,6 +145,8 @@ def test_setup_opens_one_lazy_chat_owner_and_shuts_it_down(window, qt_applicatio
     assert window.chat_window is owner and window._chat_owners == [owner]
     assert owner.tray is tray
     assert owner.isVisible() and not window.isVisible()
+    assert owner.parentWidget() is None and owner.windowHandle().transientParent() is None
+    assert not owner.windowIcon().isNull() and not tray.icon().isNull()
     quit_requests = []
     monkeypatch.setattr(QApplication, 'quit', lambda: quit_requests.append(True))
     tray.exit_action.trigger()
@@ -152,6 +154,34 @@ def test_setup_opens_one_lazy_chat_owner_and_shuts_it_down(window, qt_applicatio
     assert window.shutdown_avatar_loading()
     assert not tray.isVisible()
     assert owner._worker_closed and not owner._worker._thread.is_alive()
+
+
+def test_avatar_tray_survives_deleted_actions_polling_and_shutdown(window, qt_application, monkeypatch):
+    monkeypatch.setattr(QSystemTrayIcon, 'isSystemTrayAvailable', lambda: True)
+    configure_chat(window)
+    save_chat(window, qt_application)
+    window._open_chat()
+    chat = window.chat_window
+    tray = chat.tray
+    avatar = tray.avatar_actions
+    original = [action.text() for action in avatar.menu.actions()]
+    assert len(original) == 5
+    avatar.visibility.deleteLater()
+    qt_application.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    chat._poll()
+    assert [action.text() for action in avatar.menu.actions()] == original
+    avatar.menu.clear()
+    chat.settings_button.setEnabled(False)
+    chat._poll()
+    assert [action.text() for action in avatar.menu.actions()] == original
+    assert not avatar.visibility.isEnabled()
+    assert tray.isVisible() and tray.settings_action.isEnabled()
+    chat.close()
+    avatar.menu.deleteLater()
+    qt_application.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    chat._buttons()
+    tray.close()
+    assert not tray.isVisible()
 
 
 def test_setup_tray_tracks_only_the_active_witch_renderer(window, qt_application, monkeypatch):
@@ -192,6 +222,8 @@ def test_setup_tray_tracks_only_the_active_witch_renderer(window, qt_application
 
     session.set_presentation_target = move_witch
     window.avatar_session = session
+    actions.visibility.deleteLater()
+    qt_application.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     tray.refresh()
     assert actions.visibility.isChecked() and actions.click_through.isEnabled()
     actions.click_through.trigger()

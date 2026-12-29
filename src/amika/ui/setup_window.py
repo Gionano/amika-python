@@ -1663,12 +1663,15 @@ class SetupWindow(QWizard):
                 owner.deleteLater()
         if self.chat_window is None or self.chat_window._closing:
             try:
-                self.chat_window = ChatWindow(self.paths, self, language=self.language,
+                # A hidden owner suppresses Chat's Windows taskbar button. Keep
+                # lifecycle ownership in _chat_owners without a transient parent.
+                self.chat_window = ChatWindow(self.paths, exit_owner=self, language=self.language,
                     player=self.playback_player, relay=self.playback_relay,
                     conversation_policy=self.conversation_policy, settings_document=self.document,
                     show_tray=True, avatar_session=(lambda: self.avatar_session) if with_avatar else None,
                     windows_startup=self._windows_startup)
                 self._chat_owners.append(self.chat_window)
+                self.destroyed.connect(self.chat_window.deleteLater)
             except Exception:
                 self.avatar_status.setText("Amika could not open. Close setup and retry." if self.language == 'en'
                                            else "Amika gagal dibuka. Tutup penyiapan dan coba lagi.")

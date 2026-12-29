@@ -7,6 +7,7 @@ import weakref
 from uuid import uuid4
 
 from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QApplication, QCheckBox, QHBoxLayout, QLabel, QPushButton,
                                QSystemTrayIcon, QToolButton, QWidget)
 
@@ -17,6 +18,7 @@ from amika.conversation.text_chat import (MAX_CONTEXT_BYTES, MAX_CONTEXT_TURNS,
 from amika.core.worker import AsyncWorker, WorkerBusy
 from amika.providers import ProviderError
 from amika.providers.errors import MESSAGES
+from . import ICON_DIR
 from .chat_workspace import ChatSidebar, MessageBubble, MessageComposer
 from .companion_scene import CompanionScene
 from .scene_binding import SceneBinding
@@ -86,12 +88,13 @@ class ChatWindow(QWidget):
                  listening_factory=None, vision_session_factory=None, vision_monitor_factory=None,
                  memory_runtime_factory=None, pap_runtime_factory=None, settings_document=None,
                  settings_window_factory=None, show_tray=False, avatar_session=None,
-                 windows_startup=None, scene_factory=CompanionScene):
+                 windows_startup=None, scene_factory=CompanionScene, exit_owner=None):
         super().__init__(parent, Qt.WindowType.Window)
         self.paths = paths
         self.language = language if language in LABELS else "en"
         self.labels = LABELS[self.language]
         self.setWindowTitle(self.labels["title"])
+        self.setWindowIcon(QIcon(str(ICON_DIR / 'icon.png')))
         self.setObjectName("amikaWindow")
         from .theme import APP_STYLESHEET
         self.setStyleSheet(APP_STYLESHEET)
@@ -195,7 +198,7 @@ class ChatWindow(QWidget):
             self.shortcuts = register_desktop_shortcuts(QApplication.instance(), handlers,
                                                         data_root=self.paths.root)
             if QSystemTrayIcon.isSystemTrayAvailable():
-                self.tray = ChatTray(self, avatar_session, windows_startup)
+                self.tray = ChatTray(self, avatar_session, windows_startup, exit_owner=exit_owner)
 
     @property
     def active_turn(self):

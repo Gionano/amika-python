@@ -605,6 +605,28 @@ def main(argv=None, *, prototype=True):
         parser.error("A screenshot requires --smoke-test.")
     if args.report and not args.smoke_test and not args.avatar_production_probe:
         parser.error("A report requires --doctor, --audio-doctor, --audio-playback-probe, or --smoke-test.")
+    try:
+        paths = _launcher_paths(args.data_dir, prototype=prototype)
+    except (RuntimeError, OSError):
+        emit({"gui_started": False, "code": "ownership_failed", "migration_complete": False})
+        return 1
+    if getattr(sys, 'frozen', False):
+        from amika.desktop.diagnostics import desktop_diagnostics
+        from amika.desktop.windowed import set_taskbar_identity, show_startup_error
+
+        try:
+            with desktop_diagnostics(paths):
+                set_taskbar_identity(prototype=prototype)
+                return _run_gui(paths, args, argv, prototype, parser, selection, emit)
+        except Exception:
+            if not args.smoke_test and not args.avatar_production_probe:
+                show_startup_error()
+            emit({'gui_started': False, 'code': 'GUI_FAILED', 'migration_complete': False})
+            return 1
+    return _run_gui(paths, args, argv, prototype, parser, selection, emit)
+
+
+def _run_gui(paths, args, argv, prototype, parser, selection, emit):
     from PySide6.QtCore import QTimer
     from PySide6.QtGui import QIcon, QSurfaceFormat
     from PySide6.QtWidgets import QApplication, QMessageBox
@@ -623,11 +645,6 @@ def main(argv=None, *, prototype=True):
     surface.setAlphaBufferSize(8)
     surface.setSamples(0)
     QSurfaceFormat.setDefaultFormat(surface)
-    try:
-        paths = _launcher_paths(args.data_dir, prototype=prototype)
-    except (RuntimeError, OSError):
-        emit({"gui_started": False, "code": "ownership_failed", "migration_complete": False})
-        return 1
     if args.save_renderer:
         selection, code = _save_renderer_choice(paths.root, selection,
             **({"model_path": Path(os.path.abspath(args.avatar))} if args.avatar else {}))

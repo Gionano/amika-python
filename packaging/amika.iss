@@ -7,6 +7,7 @@
 #ifdef ReleaseBuild
   #define AmikaAppId "{{E6F4C8A2-7D3B-4B9E-9A12-5C8F1D3E7B42}"
   #define AmikaAppName "Amika"
+  #define AmikaTaskbarId "Amika.Desktop"
   #define AmikaAppMutex "Local\Amika.Launcher"
   #define AmikaInstallDir "{localappdata}\Programs\Amika"
   #define AmikaDataDir "{localappdata}\Amika"
@@ -17,6 +18,7 @@
 #else
   #define AmikaAppId "{{95A862BF-6F5C-48A2-BB95-5D131D06E91A}"
   #define AmikaAppName "Amika Python Prototype"
+  #define AmikaTaskbarId "Amika.Desktop.Prototype"
   #define AmikaAppMutex "Local\AmikaPythonPrototype.Launcher"
   #define AmikaInstallDir "{localappdata}\Programs\AmikaPrototype"
   #define AmikaDataDir "{localappdata}\AmikaPythonPrototype"
@@ -27,7 +29,7 @@
 #endif
 
 #ifndef AppVersion
-  #define AppVersion "0.1.21"
+  #define AppVersion "0.1.22"
 #endif
 
 [Setup]
@@ -71,8 +73,8 @@ Name: "comfyui"; Description: "ComfyUI portable + GGUF + Qwen Image (16.1 GiB)";
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#AmikaAppName}"; Filename: "{app}\Amika.exe"
-Name: "{autodesktop}\{#AmikaAppName}"; Filename: "{app}\Amika.exe"
+Name: "{group}\{#AmikaAppName}"; Filename: "{app}\Amika.exe"; AppUserModelID: "{#AmikaTaskbarId}"
+Name: "{autodesktop}\{#AmikaAppName}"; Filename: "{app}\Amika.exe"; AppUserModelID: "{#AmikaTaskbarId}"
 
 [Run]
 Filename: "{app}\Amika.exe"; Parameters: "--after-component-setup"; Components: sdcpp or comfyui; Description: "{#AmikaLaunchDesc}"; Flags: nowait postinstall skipifsilent

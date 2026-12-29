@@ -2,9 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import QEvent, QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QEvent, QObject, QTimer
+from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from shiboken6 import isValid
 
 from amika.ui import ICON_DIR
 
@@ -49,34 +50,44 @@ def _action_label(name, shortcut):
     return f'{name}\t{shortcut}' if shortcut else name
 
 
-class AvatarTrayActions:
+class AvatarTrayActions(QObject):
     def __init__(self, menu, session, language, shortcut=lambda _: '', *, scene_binding=None):
+        super().__init__(menu)
         self.menu, self.session, self.language = menu, session, language
         self.shortcut = shortcut
         self.scene_binding = scene_binding
-        self.visibility = menu.addAction('')
         self.show_desktop = None
+        self._commands = [('visibility', self._set_visibility)]
         if scene_binding is not None:
-            self.show_desktop = menu.addAction('')
-            self.show_desktop.setCheckable(True)
-            self.show_desktop.triggered.connect(self._set_desktop)
-        self.edit = menu.addAction('')
-        self.click_through = menu.addAction('')
-        self.reset = menu.addAction('')
-        self.visibility.setCheckable(True)
-        self.edit.setCheckable(True)
-        self.click_through.setCheckable(True)
-        self.visibility.triggered.connect(self._set_visibility)
-        self.edit.triggered.connect(self._set_edit)
-        self.click_through.triggered.connect(self._set_click_through)
-        self.reset.triggered.connect(self._reset_bounds)
+            self._commands.append(('show_desktop', self._set_desktop))
+        self._commands.extend([('edit', self._set_edit), ('click_through', self._set_click_through),
+                               ('reset', self._reset_bounds)])
         menu.aboutToShow.connect(self.refresh)
         self.refresh()
+
+    def _ensure_actions(self):
+        # Own actions independently of QMenu.clear(). A deferred Qt deletion
+        # can also leave a Python wrapper behind while Chat is still polling.
+        current = self.menu.actions()
+        for index, (name, callback) in enumerate(self._commands):
+            action = getattr(self, name, None)
+            if action is None or not isValid(action):
+                action = QAction(self)
+                action.setCheckable(name != 'reset')
+                action.triggered.connect(callback)
+                setattr(self, name, action)
+            if action not in current:
+                before = current[index] if index < len(current) else None
+                self.menu.insertAction(before, action)
+                current.insert(index, action)
 
     def _window(self):
         return _active_avatar(self.session())
 
     def refresh(self):
+        if not isValid(self.menu):
+            return
+        self._ensure_actions()
         english = self.language() == 'en'
         self.menu.setTitle('Witch avatar' if english else 'Avatar Witch')
         self.visibility.setText(_action_label('Show Witch' if english else 'Tampilkan Witch',
@@ -230,17 +241,22 @@ class StartupTrayAction:
         if self._closed:
             return
         self._closed = True
-        self._timer.stop()
+        if isValid(self._timer):
+            self._timer.stop()
+        if isValid(self.action):
+            self.action.setEnabled(False)
         self._future = None
         self._executor.shutdown(wait=False)
 
 
 class ChatTray(QSystemTrayIcon):
-    def __init__(self, chat, avatar_session=None, windows_startup=None):
+    def __init__(self, chat, avatar_session=None, windows_startup=None, *, exit_owner=None):
         super().__init__(_tray_icon(), chat)
         self.chat = chat
+        self._exit_owner = exit_owner or chat.parentWidget() or chat
+        self._closed = False
         self.setToolTip('Amika')
-        menu = QMenu(chat)
+        self._menu = menu = QMenu(chat)
         self.settings_action = menu.addAction('')
         self.vision_action = menu.addAction('')
         self.photo_action = menu.addAction(chat.pap.checkbox.text())
@@ -249,7 +265,9 @@ class ChatTray(QSystemTrayIcon):
         self.microphone_action.triggered.connect(chat.set_microphone_muted)
         self.avatar_actions = None
         if avatar_session is not None:
-            self.avatar_actions = AvatarTrayActions(menu.addMenu(''),
+            avatar_menu = QMenu(menu)
+            menu.addMenu(avatar_menu)
+            self.avatar_actions = AvatarTrayActions(avatar_menu,
                 lambda: None if chat._closing else avatar_session(), lambda: chat.language,
                 chat.shortcut_label, scene_binding=getattr(chat, 'scene_binding', None))
         menu.addSeparator()
@@ -274,6 +292,8 @@ class ChatTray(QSystemTrayIcon):
         return super().eventFilter(watched, event)
 
     def refresh(self):
+        if self._closed or not isValid(self._menu):
+            return
         chat = self.chat
         self.settings_action.setText('Settings' if chat.language == 'en' else 'Pengaturan')
         self.vision_action.setText('Vision monitor' if chat.language == 'en' else 'Monitor penglihatan')
@@ -295,15 +315,22 @@ class ChatTray(QSystemTrayIcon):
             self.startup_action.refresh()
 
     def _request_exit(self):
-        if self.chat._closing:
+        if self._closed or self.chat._closing:
             return
-        owner = (self.chat.parentWidget() or self.chat).window()
-        if owner.close():
+        if self._exit_owner.window().close():
             QApplication.quit()
 
     def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        for _, button in self._commands:
+            button.removeEventFilter(self)
         if self.startup_action is not None:
             self.startup_action.close()
-        self.refresh()
         self.hide()
-        self.contextMenu().hide()
+        if isValid(self._menu):
+            for action in self._menu.actions():
+                action.setEnabled(False)
+            self._menu.setEnabled(False)
+            self._menu.hide()

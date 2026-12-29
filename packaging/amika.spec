@@ -52,7 +52,7 @@ analysis = Analysis(
 archive = PYZ(analysis.pure)
 executable = EXE(archive, analysis.scripts, [], exclude_binaries=True, name="Amika",
                  debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
-                 icon=str(icons / "icon.ico"), console=True)
+                 icon=str(icons / "icon.ico"), console=False, disable_windowed_traceback=True)
 # Cubism imports opengl32.dll by name. Only the isolated CPU worker explicitly loads
 # this private copy of Qt's Mesa library. The ordinary Windows DLL search stays intact.
 mesa = Path(get_package_paths("PySide6")[1]) / "opengl32sw.dll"
