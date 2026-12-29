@@ -18,9 +18,9 @@ from amika.updates.manifest import UpdateError
 from amika.updates.store import UpdateStore
 from amika.updates.verify import verified_installer
 from scripts.update_signing import sign
+from update_versions import NEXT as TARGET
 
 DATA = b'fixture installer'
-TARGET = '0.1.24'
 
 
 @pytest.fixture

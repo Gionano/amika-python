@@ -2,6 +2,13 @@
 
 Updated 2026-12-29 (Asia/Jakarta).
 
+**[Amika 0.1.24](#prototype-0124) is live on the R2 prototype channel.**
+Install [0.1.23](#prototype-0123) manually to test **Settings → Updates**.
+The signed public download passed pause, resume and installer verification.
+A registered desktop upgrade and relaunch still need testing. See the
+[updater guide](docs/native-updates.md) and the [0.1.22 checkpoint](#prototype-0122)
+for prior Chat and tray work.
+
 Current character scope: **Witch only**. Other character models and the Hiyori
 default candidate are retired. Earlier multi-character measurements below remain
 historical evidence. The Witch-only checkpoint precedes the latest engine work.
@@ -5629,3 +5636,68 @@ The earlier staging directory outside `final/` is superseded.
   clean owner exit. All 96 offscreen popup layouts passed at 100%, 125%,
   150% and 200% scale with Windows Segoe UI fonts. See
   `.local/update24/final/popup-matrix-*.json`.
+
+<a id="prototype-0124"></a>
+
+## 2026-12-29 — Published 0.1.24 prototype test update
+
+- `scripts/prepare_update.py verify --root .local/update24/final/r2` passed.
+  The release host used `prepare_update.publish` with rclone and
+  `--s3-no-check-bucket` at `amika-r2:amika-models/updates/prototype/`.
+  It checked the installer and changelog before publishing the signature
+  and [manifest](https://buckets.amika-is.me/updates/prototype/latest.json)
+  in that order. All four R2 objects matched their local SHA-256 digests.
+- The first upload omitted cache headers. Reapplying the same bytes with
+  explicit upload headers corrected them. R2 readback and public HTTPS
+  confirmed immutable caching for one year on the two versioned files and
+  a 60-second lifetime with revalidation on both metadata files.
+- The 0.1.23 Python updater used a fresh repository-local profile and real
+  HTTPS requests. It authenticated the public offer, matched the signed
+  metadata and changelog to staging, paused at 1,048,576 bytes, reopened
+  the store and resumed with HTTP 206 through byte 86,658,107. The transfer
+  reached `ready` with 86,658,108 bytes and the SHA-256 listed above.
+  The packaged helpers ran `--verify-staged` offline against identical bytes.
+  Version 0.1.23 accepted the offer and 0.1.24 rejected an equal version.
+- The separate `v1/` inventory still matched all 16 catalog names and sizes
+  totaling 24,385,024,629 bytes. See `.local/update24/qa/live-r2-uv74o08e/`
+  for `publication.json`, corrected `headers-*.json`, `public-updater.json`,
+  `frozen-audit.json` and `inventory.json`.
+
+### Git history and release verification
+
+The 24 commits after `v0.1.18` group existing work into feature changes and
+six prototype milestones. The December 13–29 author dates (UTC+7) were
+assigned retrospectively. Committer dates record when the commits were made.
+The milestone notes above retain the original build and test evidence.
+
+- The checkout now matches the published 0.1.24 version in the Python package,
+  project metadata, and installer. This records the existing R2 build.
+  The next-version test fixtures now follow the checkout version.
+- Compared compiled Amika modules, entrypoints, and catalog bytes against the
+  archived 0.1.19 through 0.1.24 builds. All six matched, including the 14
+  helper modules and helper entrypoint for each of 0.1.23 and 0.1.24.
+  Earlier installer and documentation revisions were reconstructed. Each
+  installer script compiled with a placeholder payload. These checks do
+  not establish reproducible installer binaries or a clean Windows upgrade.
+- Focused pytest runs in isolated copies of the six release trees passed
+  496 cases in total. All intermediate commits also passed focused checks.
+  These overlap the full suite. The release preparation commit verified
+  the staged signed package offline.
+- `ruff check --no-cache src scripts tests packaging` passed. The complete
+  offscreen pytest run covered 257 modules in 22 batches. The first batch
+  exposed a fixed-version snooze assertion. After correcting the fixture,
+  that batch passed all 277 cases. Final totals were **9,336 passed, 7 skipped,
+  0 failed**. See `.local/history-dec29-zypi_4pd/` for `histFinal-batches.json`,
+  `frozen-matrix.json`, `inno.json` and the per-step reports.
+
+### Remaining acceptance
+
+- The publication checks did not run Setup or change the installed app.
+  From a registered Windows 0.1.23 installation, check the live notification
+  and **Settings → Updates → Check for updates** or **Retry**. Select
+  **Update**, then **Restart & Update**. Verify silent installation, relaunch
+  into the saved companion, version 0.1.24, shortcuts, tray, focus and
+  physical multi-monitor behavior.
+- Stable signing and Authenticode publisher approval, physical device and
+  optional-engine checks, feature parity, distribution approval and clean
+  Windows installation, upgrade and uninstall remain open.

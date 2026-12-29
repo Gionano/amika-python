@@ -13,8 +13,9 @@ from amika.ui.update_controller import UpdateController, restart_status
 from amika.ui.update_controls import UpdatePopup, popup_rect
 from amika.updates.manifest import Release
 from amika.updates.service import Approval, Snapshot
+from update_versions import NEXT
 
-OFFER = Release('prototype', '0.1.24', 78_000_000, '0' * 64,
+OFFER = Release('prototype', NEXT, 78_000_000, '0' * 64,
                 ('New version', 'More improvements'), ('Versi baru', 'Peningkatan lain'))
 
 

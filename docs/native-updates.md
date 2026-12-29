@@ -1,8 +1,9 @@
 # Windows application updates
 
-Install prototype 0.1.23 manually once. The 0.1.24 package is a version-only
-test of the update path. Local staging leaves the public channel unchanged.
-An installed copy can detect it only after a separate R2 publication.
+To test the first live upgrade, start an installed 0.1.23 prototype. Open
+**Settings → Updates** and select **Check for updates** or **Retry**. The
+[prototype channel](https://buckets.amika-is.me/updates/prototype/latest.json)
+offers 0.1.24, a version-only test of the update path.
 
 ## Using the updater
 
@@ -36,7 +37,9 @@ default-off data removal confirmation.
 
 Run the following commands at the repository root with the development
 environment active. The examples use the existing audited LGPL codec input
-and local Inno Setup compiler. Use fresh output names for each new candidate.
+and local Inno Setup compiler. They assume a 0.1.24 checkout and a local
+0.1.25 test candidate. Choose a higher version and fresh output names when
+the checkout changes. Staging and rehearsal leave the public channel unchanged.
 
 ```powershell
 $python = '.venv/Scripts/python.exe'
@@ -45,12 +48,12 @@ $build = @{
     CodecCandidate = '.local/codec-replacement-20261129/candidate'
     IsccPath = '.local/installer-validation-20261128/compiler/ISCC.exe'
 }
-./scripts/build_prototype.ps1 @build -OutputName verify23
-./scripts/build_prototype.ps1 @build -OutputName verify24 -CandidateVersion 0.1.24
+./scripts/build_prototype.ps1 @build -OutputName verify24
+./scripts/build_prototype.ps1 @build -OutputName verify25 -CandidateVersion 0.1.25
 ```
 
 The second build copies the application source and explicitly listed build
-inputs under `.local/verify24/source`. It updates the package, project and
+inputs under `.local/verify25/source`. It updates the package, project and
 installer versions in that copy. Both builds compare the frozen Amika
 modules in both executables with their build inputs and verify the embedded
 helper digest, dependency notices and codecs.
@@ -61,18 +64,18 @@ protected by Windows DPAPI CurrentUser. Its public Ed25519 key is pinned in
 update chain for existing installations. Keep the signer outside source
 control, bundles and upload directories.
 
-Create a UTF-8 `.local/verify24/notes.json` with `en` and `id` arrays of
+Create a UTF-8 `.local/verify25/notes.json` with `en` and `id` arrays of
 one to 24 plain-text lines each, up to 400 characters per line. Stage the
 installer in a fresh local directory.
 
 ```powershell
-$stage = '.local/verify24/r2'
+$stage = '.local/verify25/r2'
 & $python -B scripts/prepare_update.py stage --root $stage `
-    --installer '.local/verify24/Amika Prototype Setup 0.1.24.exe' `
-    --notes '.local/verify24/notes.json'
+    --installer '.local/verify25/Amika Prototype Setup 0.1.25.exe' `
+    --notes '.local/verify25/notes.json'
 & $python -B scripts/prepare_update.py verify --root $stage
 & $python -B scripts/probe_update.py --root $stage
-& .local/verify23/dist/Amika/AmikaUpdater.exe --verify-staged "$stage/updates/prototype"
+& .local/verify24/dist/Amika/AmikaUpdater.exe --verify-staged "$stage/updates/prototype"
 ```
 
 The probe uses the actual signed bytes with an HTTP fixture, interrupts the
@@ -110,8 +113,9 @@ then writes and verifies `latest.json.sig` and `latest.json` with a 60-second
 cache lifetime. Stage and verify commands never publish. The engine catalog
 under `v1/` is independent.
 
-Live acceptance still requires a registered Windows install, an actual
-published update, interruption and resume, clean shutdown, real silent
-Setup, relaunch into the saved companion, and verification of existing data,
-shortcuts, startup preference and engine receipts. Record those observations
+The [0.1.24 publication check](../STATUS.md#prototype-0124) verified a live
+download and resume in an isolated profile. Desktop acceptance still requires
+a registered Windows install, clean shutdown, real silent Setup, relaunch into
+the saved companion, and verification of existing data, shortcuts, startup
+preference and engine receipts. Record those observations
 separately from fixtures and clean-machine install and uninstall results.

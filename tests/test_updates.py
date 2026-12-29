@@ -10,16 +10,16 @@ import time
 import httpx
 import pytest
 
+from amika import __version__ as CURRENT
 from amika.updates import download, manifest
 from amika.updates.manifest import UpdateError, authenticate
 from amika.updates.service import CHECK_INTERVAL, Session, UpdateWorker
 from amika.updates.signature import verified
 from amika.updates.store import Preferences, UpdateStore
 from scripts.update_signing import initialize, prototype_signature, sign
+from update_versions import NEXT as VERSION, next_patch
 
 DATA = b'MZ' + bytes(range(256)) * 1500
-VERSION = '0.1.24'
-CURRENT = '0.1.23'
 BASE = 'https://buckets.amika-is.me/updates/prototype/'
 
 
@@ -73,7 +73,7 @@ def test_newer_equal_older(signed):
     assert authenticate(body, sig, 'prototype', '0.1.9').url == BASE + VERSION + '/AmikaSetup.exe'
     assert authenticate(body, sig, 'prototype', VERSION) is None
     with pytest.raises(UpdateError, match='downgrade'):
-        authenticate(body, sig, 'prototype', '0.1.25')
+        authenticate(body, sig, 'prototype', next_patch(VERSION))
     for raw, signature in [(body + b' ', sig), (body, sig[:-1]), (b'{', b'!')]:
         with pytest.raises(UpdateError, match='signature'):
             authenticate(raw, signature, 'prototype', CURRENT)
@@ -85,7 +85,7 @@ def test_newer_equal_older(signed):
     {'platform': 'linux-x64'}, {'publishedAt': '2026-02-30T00:00:00Z'},
     {'changelog': {'en': ['title']}}, {'changelog': {'en': ['bad\nline'], 'id': ['a']}},
     {'installer': '../AmikaSetup.exe'}, {'installer': 'https://example.invalid/app.exe'},
-    {'installer': '0.1.24/AmikaSetup.exe?download'}, {'other': True},
+    {'installer': VERSION + '/AmikaSetup.exe?download'}, {'other': True},
 ])
 def test_reject_incompatible_signed_documents(signed, change):
     with pytest.raises(UpdateError, match='manifest'):
@@ -93,7 +93,7 @@ def test_reject_incompatible_signed_documents(signed, change):
 
 
 def test_duplicate_keys_rejected(signed):
-    raw = b'{"version":"0.1.24",' + json.dumps(artifact()).encode()[1:]
+    raw = b'{"version":"' + VERSION.encode() + b'",' + json.dumps(artifact()).encode()[1:]
     with pytest.raises(UpdateError, match='manifest'):
         authenticate(*signed(raw), 'prototype', CURRENT)
 
@@ -204,7 +204,7 @@ def test_stream_timeout_resume_cancel_and_schedule(tmp_path, signed):
             assert app.view.state == 'available' and app.view.notice == 1
             await app.command('later')
             assert store.preferences().muted(VERSION, 31)
-            assert not store.preferences().muted('0.1.25', 31)
+            assert not store.preferences().muted(next_patch(VERSION), 31)
             assert not store.preferences().muted(VERSION, 86430)
             now[0] += CHECK_INTERVAL - 1
             await app.tick()

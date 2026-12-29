@@ -16,8 +16,8 @@ from amika.updates.service import Approval, Session
 from amika.updates.store import UpdateStore
 from scripts import prepare_update as prepare
 from scripts.update_signing import sign
+from update_versions import NEXT
 
-NEXT = '0.1.24'
 NOTES = {'en': ['Test release'], 'id': ['Rilis uji']}
 
 
