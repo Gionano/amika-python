@@ -14,3 +14,6 @@ assets/models/
 .env
 .env.*
 !.env.example
+
+# Private local Witch assets
+/魔女/
